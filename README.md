@@ -1,5 +1,135 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Computer use MCP T3 Code
+# Computer Use MCP for T3 Code
 
-Created in [T3 Code](https://t3.codes).
+A **local native Computer Use MCP server** for [T3 Code](https://github.com/pingdotgg/t3code) giving every coding agent in T3 Code (**Claude, Codex, Antigravity, OpenCode, Grok Build, Kiro**) full DPI-aware desktop control — **mouse movement, clicks, drags, scrolling, Unicode keyboard input, shortcut chords, screenshots with cursor crosshair, high-res region zoom, window management, clipboard, and native UI Automation accessibility inspection** — with **zero C++ native build tools (`node-gyp`) required**.
+
+Works out of the box on **Windows 10/11**, **macOS**, and **Linux** (X11/Wayland).
+
+---
+
+## Why This Exists
+
+- **T3 Code `main`** currently has browser preview (`preview_*`), mobile simulators/emulators (`device_*`), and user-triggered **SnapShots**, but no built-in native desktop mouse/keyboard control.
+- **Claude Code's built-in `computer-use` MCP** and T3 Code's open PR ([pingdotgg/t3code#51076](https://github.com/pingdotgg/t3code/pull/51076)) are **macOS-only**.
+- This local stdio MCP server fills the gap immediately across **Windows, macOS, and Linux** via T3 Code's **Settings → Tools** (`t3_mcp_server_update` / `~/.t3/userdata/settings.json`), while serving as a clean blueprint for adding a Windows/Linux driver upstream to `pingdotgg/t3code`.
+
+See [docs/RESEARCH_AND_ARCHITECTURE.md](docs/RESEARCH_AND_ARCHITECTURE.md) and [docs/T3_CODE_INTEGRATION.md](docs/T3_CODE_INTEGRATION.md) for the full research notes and upstream PR plan.
+
+---
+
+## Key Features
+
+- **Zero `node-gyp` / MSVC Hassle**: Uses a persistent Per-Monitor DPI v2 aware Win32 + GDI+ + UI Automation worker on Windows (~5–30ms per input action, ~140ms per 1280×720 JPEG capture), native Swift/CoreGraphics + `screencapture`/`sips` on macOS, and `xdotool`/`scrot`/`grim`/`wmctrl` on Linux.
+- **Automatic DPI & Coordinate Mapping**: Captures screenshots downscaled for vision models (default `1280px` wide JPEG q85) and automatically maps `(x, y)` coordinates from the last screenshot (including multi-monitor negative offsets and zoomed crops) back into exact physical screen pixels.
+- **Cursor Crosshair Overlay**: Draws a high-contrast crosshair on screenshots (`showCursor: true`) so agents always see exact cursor position.
+- **1:1 High-Res Zoom (`computer_zoom`)**: Crops any `[x1, y1, x2, y2]` box at full native PNG resolution for reading tiny UI text/buttons.
+- **Fast Multi-Step Batches (`computer_batch`)**: Execute up to 20 actions (focus → click → `ctrl+a` → type → Enter → wait → screenshot) in a single MCP round-trip.
+- **Native Accessibility Tree (`computer_ui_tree`)**: Inspects Windows UI Automation controls with both `@screen` and `@img` center coordinates and **automatic password field redaction**.
+- **Built-In Safety Guardrails**:
+  - Default blocklist prevents driving password managers (`1password`, `bitwarden`, `keepass`, `dashlane`, `lastpass`, `credentialuibroker`).
+  - Optional **emergency failsafe corner** (`COMPUTER_USE_FAILSAFE_CORNER=true`): move your mouse to top-left `(0, 0)` to immediately halt agent input.
+  - Optional app allowlist (`COMPUTER_USE_ALLOWED_APPS`) and dry-run mode (`COMPUTER_USE_DRY_RUN=true`).
+
+---
+
+## Quick Start
+
+```bash
+git clone https://github.com/MainTechAI/computer-use-mcp-t3-code.git
+cd computer-use-mcp-t3-code
+npm install
+npm run build
+
+# Run self-test diagnostics (displays, DPI awareness, active window, live screenshot timing)
+npm run doctor
+
+# Print ready-to-paste T3 Code settings.json snippet
+node dist/index.js --print-t3-config
+```
+
+---
+
+## Install in T3 Code
+
+### Option 1: Via T3 Code Settings UI (Recommended)
+1. Open **T3 Code → Settings → Tools → Add MCP Server**.
+2. Set:
+   - **Name**: `computer-use`
+   - **Command**: `node` (or full path to your `node` binary)
+   - **Args**: `["C:/path/to/computer-use-mcp-t3-code/dist/index.js"]`
+   - **Env** (optional):
+     - `COMPUTER_USE_FAILSAFE_CORNER=true`
+     - `COMPUTER_USE_MAX_WIDTH=1280`
+3. Start a new thread (or restart the agent session) — all 10 `computer_*` tools become available immediately across Claude, Codex, Antigravity, OpenCode, Grok Build, and Kiro!
+
+### Option 2: Ask Your T3 Code Agent to Install It
+In any T3 Code thread, ask:
+> *"Register my local computer-use MCP server at `<abs-path>/dist/index.js` using `t3_mcp_server_update`."*
+
+### Option 3: Edit `~/.t3/userdata/settings.json` Directly
+Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print the exact paths for your machine):
+
+```json
+{
+  "mcpServers": {
+    "computer-use": {
+      "command": "node",
+      "args": ["C:/Users/<you>/.t3/projects/computer-use-mcp-t3-code/dist/index.js"],
+      "env": {
+        "COMPUTER_USE_FAILSAFE_CORNER": "true",
+        "COMPUTER_USE_MAX_WIDTH": "1280"
+      }
+    }
+  }
+}
+```
+
+> **Note:** New agent sessions pick up the added MCP server automatically on their next start.
+
+---
+
+## Exposed MCP Tools (10)
+
+| Tool | Purpose |
+| --- | --- |
+| `computer_status` | Displays, DPI scale factors, virtual desktop bounds, cursor position, active window, OS permissions, safety policy |
+| `computer_screenshot` | Capture primary display, specific display, all displays, or a window (`text` metadata → `image` content block) |
+| `computer_zoom` | Crop and capture `[x1, y1, x2, y2]` at full native PNG resolution and re-anchor coordinate space |
+| `computer_mouse` | `move`, `click`/`left_click`, `right_click`, `middle_click`, `double_click`, `triple_click`, `down`, `up`, `drag`, `scroll` |
+| `computer_keyboard` | `type` (Unicode-safe), `press` (keys & chords like `ctrl+shift+p`, `alt+tab`, `win+r`), `down`, `up`, `hold` |
+| `computer_batch` | Run up to 20 sequential actions (`focus_window`, `move`, `click`, `drag`, `scroll`, `type`, `press`, `wait`) + optional closing screenshot |
+| `computer_windows` | `list`, `active`, `focus`, `minimize`, `maximize`, `restore`, `resize`, `close`, `launch` (matches by `windowId`, `title`, or `processName`) |
+| `computer_ui_tree` | Native UI Automation / accessibility tree with `@screen` & `@img` click centers and redacted password fields |
+| `computer_clipboard` | `get` / `set` system clipboard plain text |
+| `computer_wait` | Sleep 50–10000ms with optional closing screenshot |
+
+---
+
+## Environment Variables (Safety & Tuning)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `COMPUTER_USE_FAILSAFE_CORNER` | `false` | Set `true` to block all mouse/keyboard input whenever the mouse is at top-left `(<=2, <=2)` |
+| `COMPUTER_USE_ALLOWED_APPS` | *(empty = all)* | Optional CSV allowlist of process names or window title substrings (e.g. `notepad,chrome,code`) |
+| `COMPUTER_USE_BLOCKED_APPS` | `1password,bitwarden,keepass,dashlane,lastpass,credentialuibroker` | CSV blocklist of apps the agent may never focus or send input to |
+| `COMPUTER_USE_MAX_WIDTH` | `1280` | Default maximum width of screenshots in pixels |
+| `COMPUTER_USE_MAX_BATCH_STEPS` | `20` | Maximum actions permitted in a single `computer_batch` call (1–50) |
+| `COMPUTER_USE_DRY_RUN` | `false` | Set `true` to validate and log input actions without injecting OS events |
+
+---
+
+## Development & Testing
+
+```bash
+npm run typecheck   # TypeScript strict type check
+npm test            # Vitest unit + in-memory MCP protocol integration suite
+npm run build       # Compile TypeScript -> dist/
+npm run doctor      # Live native OS driver & screenshot self-test
+```
+
+---
+
+## License
+
+MIT

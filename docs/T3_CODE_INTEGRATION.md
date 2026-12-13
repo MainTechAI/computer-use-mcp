@@ -1,0 +1,78 @@
+# T3 Code Integration & Upstream PR Blueprint
+
+This guide covers:
+1. **Installing & testing** `computer-use-mcp-t3-code` inside your local **T3 Code** app today.
+2. **How T3 Code loads local MCP servers** across every provider.
+3. **Upstream PR blueprint** for bringing native Windows/Linux computer use into [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) alongside PR [#51076](https://github.com/pingdotgg/t3code/pull/51076).
+
+---
+
+## 1. Installing in T3 Code Today
+
+T3 Code supports local stdio MCP servers natively via `~/.t3/userdata/settings.json` (documented in `pingdotgg/t3code/docs/user/tools.md`) and distributes them automatically to **Claude, Codex, Grok Build, OpenCode, and ACP agents (including Antigravity and Kiro)**.
+
+### Build & Verify Locally
+```bash
+npm install
+npm run build
+npm run doctor
+```
+
+Verify the `doctor` output shows `"ok": true`, `"dpiAware": true` (on Windows), your display bounds, and a fast screenshot timing.
+
+### Register in T3 Code
+
+You can install it in **any of three ways**:
+
+1. **T3 Code UI**: Open **Settings → Tools → Add MCP Server**, enter name `computer-use`, command `node` (or absolute path to `node.exe`), and args `["<repo>/dist/index.js"]`.
+2. **T3 Code Agent Tool (`t3_mcp_server_update`)**: Ask an agent inside T3 Code to register it with `t3_mcp_server_update` (environment-wide or scoped to a single `projectId`).
+3. **Direct `~/.t3/userdata/settings.json` edit**: Run `node dist/index.js --print-t3-config` and paste the `computer-use` block into `mcpServers`.
+
+> **Important:** T3 Code reads `settings.json` immediately on save, and **new agent sessions** receive the MCP server when they start. Start a fresh thread after adding it to test live!
+
+### Recommended Test Prompt in a New Thread
+
+Once registered, open a new T3 Code thread and try:
+1. *"Call `computer_status` and tell me my screen resolution, cursor coordinates, and active window."*
+2. *"Take a `computer_screenshot` and describe what you see."*
+3. *"Launch Notepad with `computer_windows`, focus it, click inside it, and type 'Hello from T3 Code Computer Use!' using `computer_batch`."*
+
+---
+
+## 2. Platform Notes & Permissions
+
+### Windows 10 / 11
+- **No extra OS privacy toggles required** for standard user apps.
+- Uses **Per-Monitor DPI Awareness v2** (`SetProcessDpiAwarenessContext`), Win32 `SendInput`, GDI+ `CopyFromScreen`, DWM extended window bounds, and **Windows UI Automation**.
+- **UIPI / Elevated Windows**: Windows blocks non-elevated processes from sending input to Administrator windows (e.g., elevated Terminal, Task Manager, UAC prompts). This is an OS security boundary.
+
+### macOS
+- Grant **Accessibility** and **Screen Recording** permissions to T3 Code (or the terminal launching `t3`) in **System Settings → Privacy & Security**.
+- `computer_status` automatically reports whether `AXIsProcessTrusted()` and `CGPreflightScreenCaptureAccess()` are granted.
+
+### Linux
+- **X11**: Install `xdotool`, `scrot` (or `imagemagick`), `wmctrl`, and `xclip`.
+- **Wayland**: Install `grim` and `wl-clipboard` (and `ydotool`/`wtype` for input).
+
+---
+
+## 3. Upstream PR Blueprint for `pingdotgg/t3code`
+
+Researching `pingdotgg/t3code` shows that open PR [#51076](https://github.com/pingdotgg/t3code/pull/51076) (*"feat: agents can drive macOS apps in the background"*) introduces T3 Code's built-in `computer_*` toolkit (`apps/server/src/mcp/toolkits/computer/`) with a **macOS-only** driver (`apps/server/src/computerUse/macNative.ts`) and explicitly notes:
+
+> *"a Linux/Windows driver can be added alongside the macOS one."*
+
+### How This Repo Maps Cleanly to an Upstream `pingdotgg/t3code` PR
+
+| Component in This Repo | Upstream Location in `pingdotgg/t3code` | Notes |
+| --- | --- | --- |
+| `native/windows/worker.ps1` | `apps/server/src/computerUse/winNativeWorker.ps1` (or compiled C# helper) | Killable persistent stdio worker matching `Driver.ts` lifecycle in PR #51076 |
+| `src/drivers/windows.ts` | `apps/server/src/computerUse/winNative.ts` | Implements T3 Code's `Driver` protocol (snapshots, UIA tree, `SendInput`, window capture) |
+| `src/coordinates.ts` | `apps/server/src/computerUse/coordinates.ts` | Pure Per-Monitor DPI v2 + virtual desktop coordinate mapper |
+| `src/keys.ts` | `apps/server/src/computerUse/keys.ts` | Cross-platform key chord normalization mapped to Win32 `VK_*` + `KEYEVENTF_EXTENDEDKEY` |
+| `src/policy.ts` | Integrated with T3 Code's `ComputerUseSettings` (`allowAllApps`, `allowedApps`, `screenCaptureEnabled`) | Password redaction (`IsPassword`) and sensitive app protection |
+
+### Key Lessons Incorporated from T3 Code Issues (#52675, #52676)
+- **Batch execution without per-step focus thrashing** (addresses #52675): `computer_batch` executes multi-step pointer/keyboard sequences continuously with a single `focus_window` step instead of re-activating on every click.
+- **Clean worker shutdown**: `WindowsDesktopDriver.dispose()` closes stdin cleanly before terminating the worker so no input modifiers or app activations are left stuck.
+- **DPI & multi-monitor correctness**: Negative virtual-screen origins (e.g. a monitor left of primary) and fractional scaling (`125%`, `150%`, `175%`) are handled natively via `MOUSEEVENTF_VIRTUALDESK` + Per-Monitor DPI v2.
