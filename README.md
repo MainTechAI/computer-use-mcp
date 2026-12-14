@@ -61,7 +61,10 @@ While T3 Code exposes `computer-use` automatically via MCP tool discovery, you c
 # Install into Claude (~/.claude), Codex (~/.codex), and Antigravity (~/.gemini)
 npm run install-agent-docs
 
-# Also install AGENTS.md, CLAUDE.md, and .agents/skills/computer-use/SKILL.md into a project
+# Also install into every T3 Code project folder under ~/.t3/projects/*
+node dist/index.js --install-agent-docs --all-t3-projects
+
+# Also install AGENTS.md, CLAUDE.md, and .agents/skills/computer-use/SKILL.md into one project
 node dist/index.js --install-agent-docs --targets=all --project-dir=/path/to/repo
 
 # Preview without writing

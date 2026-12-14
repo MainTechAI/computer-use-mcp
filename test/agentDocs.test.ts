@@ -119,4 +119,35 @@ describe("agentDocs", () => {
     expect(parseTargetsArg("all")).toEqual(["claude", "codex", "antigravity", "project"]);
     expect(() => parseTargetsArg("claude,invalid")).toThrow(/Unknown target/);
   });
+
+  it("syncs and uninstalls across all T3 Code projects while honoring exclusions", async () => {
+    const fakeHome = await makeTmpDir();
+    const projectsDir = path.join(fakeHome, ".t3", "projects");
+    await fs.mkdir(path.join(projectsDir, "alpha"), { recursive: true });
+    await fs.mkdir(path.join(projectsDir, "beta"), { recursive: true });
+    await fs.mkdir(path.join(projectsDir, "skip-me"), { recursive: true });
+    await fs.mkdir(path.join(projectsDir, ".hidden"), { recursive: true });
+
+    const installed = await installAgentDocs({
+      homeDir: fakeHome,
+      targets: ["claude"],
+      allT3Projects: true,
+      excludeProjects: ["skip-me"],
+    });
+
+    const projectOps = installed.operations.filter((o) => o.target === "project");
+    expect(projectOps.length).toBe(6); // alpha + beta x (AGENTS.md, CLAUDE.md, SKILL.md)
+    expect(projectOps.some((o) => o.path.includes("skip-me"))).toBe(false);
+    expect(projectOps.some((o) => o.path.includes(".hidden"))).toBe(false);
+
+    const removed = await uninstallAgentDocs({
+      homeDir: fakeHome,
+      targets: ["claude"],
+      allT3Projects: true,
+      excludeProjects: ["skip-me"],
+    });
+    expect(removed.operations.filter((o) => o.target === "project").every((o) => o.action === "removed")).toBe(
+      true,
+    );
+  });
 });

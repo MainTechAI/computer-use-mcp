@@ -26,9 +26,12 @@ Usage:
   computer-use-mcp-t3-code --help                 Print help
 
 Options for --install-agent-docs / --uninstall-agent-docs:
-  --targets=<list>      Comma-separated targets: claude,codex,antigravity,project,all (default: claude,codex,antigravity)
-  --project-dir=<path>  Project root used when "project" or "all" is included (default: cwd)
-  --dry-run             Preview changes without writing or deleting files
+  --targets=<list>          Comma-separated targets: claude,codex,antigravity,project,all (default: claude,codex,antigravity)
+  --project-dir=<path>      Project root used when "project" or "all" is included (default: cwd)
+  --all-t3-projects         Also sync every project folder under ~/.t3/projects
+  --t3-projects-dir=<path>  Override ~/.t3/projects directory for --all-t3-projects
+  --exclude=<csv>           Comma-separated project folder names to skip with --all-t3-projects
+  --dry-run                 Preview changes without writing or deleting files
 
 Environment variables:
   COMPUTER_USE_ALLOWED_APPS      Optional CSV allowlist of process names/window titles
@@ -157,16 +160,42 @@ async function main(): Promise<void> {
   if (args.includes("--install-agent-docs") || args.includes("install-agent-docs")) {
     const targets = parseTargetsArg(readOptionValue(args, "--targets"));
     const projectDir = readOptionValue(args, "--project-dir");
+    const allT3Projects = args.includes("--all-t3-projects");
+    const t3ProjectsDir = readOptionValue(args, "--t3-projects-dir");
+    const excludeProjects = (readOptionValue(args, "--exclude") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
     const dryRun = args.includes("--dry-run");
-    const report = await installAgentDocs({ targets, projectDir, dryRun });
+    const report = await installAgentDocs({
+      targets,
+      projectDir,
+      allT3Projects,
+      t3ProjectsDir,
+      excludeProjects,
+      dryRun,
+    });
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return;
   }
   if (args.includes("--uninstall-agent-docs") || args.includes("uninstall-agent-docs")) {
     const targets = parseTargetsArg(readOptionValue(args, "--targets"));
     const projectDir = readOptionValue(args, "--project-dir");
+    const allT3Projects = args.includes("--all-t3-projects");
+    const t3ProjectsDir = readOptionValue(args, "--t3-projects-dir");
+    const excludeProjects = (readOptionValue(args, "--exclude") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
     const dryRun = args.includes("--dry-run");
-    const report = await uninstallAgentDocs({ targets, projectDir, dryRun });
+    const report = await uninstallAgentDocs({
+      targets,
+      projectDir,
+      allT3Projects,
+      t3ProjectsDir,
+      excludeProjects,
+      dryRun,
+    });
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return;
   }

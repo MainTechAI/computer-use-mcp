@@ -47,3 +47,4 @@ Use the local **`computer-use`** MCP server to inspect and control native deskto
   1. **All vendors globally** (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` & `~/.gemini/config/GEMINI.md`)
   2. **A specific vendor only** (Claude, Codex, or Antigravity)
   3. **This project only** (`AGENTS.md` / `CLAUDE.md` in the repository root)
+  4. **All T3 Code projects** (`~/.t3/projects/*`, which can be synced with `--all-t3-projects`)

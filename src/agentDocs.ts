@@ -14,6 +14,12 @@ export interface InstallAgentDocsOptions {
   homeDir?: string;
   projectDir?: string;
   targets?: AgentDocTarget[];
+  /** When true, also installs/uninstalls in every project directory under t3ProjectsDir (~/.t3/projects). */
+  allT3Projects?: boolean;
+  /** Directory containing T3 Code project folders. Defaults to ~/.t3/projects. */
+  t3ProjectsDir?: string;
+  /** Optional list of project directory names to skip when allT3Projects is enabled. */
+  excludeProjects?: string[];
   dryRun?: boolean;
 }
 
@@ -48,7 +54,7 @@ export function buildInstructionBlock(): string {
     "  3. Use `computer_zoom` for tiny text/icons and `computer_ui_tree` to inspect structured native UI controls.",
     "  4. Use `computer_batch` to run multi-step sequences (focus → click → shortcut → type → Enter → screenshot) in a single round-trip.",
     "- **Safety:** Never type passwords or operate password managers (`1password`, `bitwarden`, `keepass`, etc. are blocked by default). Ask the user for authentication or destructive confirmations. Moving the mouse to top-left `(0, 0)` triggers the emergency failsafe when enabled.",
-    "- **Memory updates (\"Remember that\"):** If the user asks to remember a preference, workflow, or rule and the target scope is ambiguous or you are unsure where to store it, ask the user where to save it before writing: (1) all vendors globally (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` + `~/.gemini/config/GEMINI.md`), (2) one specific vendor, or (3) the current project only (`AGENTS.md` / `CLAUDE.md`).",
+    "- **Memory updates (\"Remember that\"):** If the user asks to remember a preference, workflow, or rule and the target scope is ambiguous or you are unsure where to store it, ask the user where to save it before writing: (1) all vendors globally (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` + `~/.gemini/config/GEMINI.md`), (2) one specific vendor, (3) the current project only (`AGENTS.md` / `CLAUDE.md`), or (4) all T3 Code projects (`~/.t3/projects/*` via `--all-t3-projects`).",
     MARKER_END,
   ].join("\n");
 }
@@ -103,6 +109,7 @@ Use the local **\`computer-use\`** MCP server to inspect and control native desk
   1. **All vendors globally** (\`~/.claude/CLAUDE.md\`, \`~/.codex/AGENTS.md\`, \`~/.gemini/GEMINI.md\` & \`~/.gemini/config/GEMINI.md\`)
   2. **A specific vendor only** (Claude, Codex, or Antigravity)
   3. **This project only** (\`AGENTS.md\` / \`CLAUDE.md\` in the repository root)
+  4. **All T3 Code projects** (\`~/.t3/projects/*\`, which can be synced with \`--all-t3-projects\`)
 `;
 }
 
@@ -165,10 +172,33 @@ interface TargetPlanItem {
   filePath: string;
 }
 
+async function discoverT3ProjectDirs(
+  t3ProjectsDir: string,
+  excludeProjects: string[] = [],
+): Promise<string[]> {
+  const excluded = new Set(excludeProjects.map((name) => name.trim().toLowerCase()).filter(Boolean));
+  let entries;
+  try {
+    entries = await fs.readdir(t3ProjectsDir, { withFileTypes: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    throw err;
+  }
+
+  return entries
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .filter((entry) => !excluded.has(entry.name.toLowerCase()))
+    .map((entry) => path.join(t3ProjectsDir, entry.name))
+    .sort((a, b) => a.localeCompare(b));
+}
+
 function resolvePlan(
   targets: AgentDocTarget[],
   homeDir: string,
   projectDir?: string,
+  extraProjectDirs: string[] = [],
 ): TargetPlanItem[] {
   const items: TargetPlanItem[] = [];
   const seen = new Set<string>();
@@ -177,6 +207,12 @@ function resolvePlan(
     if (seen.has(resolved)) return;
     seen.add(resolved);
     items.push({ target, kind, filePath: resolved });
+  };
+
+  const addProjectRoot = (root: string) => {
+    add("project", "instructions", path.join(root, "AGENTS.md"));
+    add("project", "instructions", path.join(root, "CLAUDE.md"));
+    add("project", "skill", path.join(root, ".agents", "skills", "computer-use", "SKILL.md"));
   };
 
   for (const target of targets) {
@@ -200,12 +236,14 @@ function resolvePlan(
         break;
       case "project": {
         const root = projectDir ? path.resolve(projectDir) : process.cwd();
-        add("project", "instructions", path.join(root, "AGENTS.md"));
-        add("project", "instructions", path.join(root, "CLAUDE.md"));
-        add("project", "skill", path.join(root, ".agents", "skills", "computer-use", "SKILL.md"));
+        addProjectRoot(root);
         break;
       }
     }
+  }
+
+  for (const dir of extraProjectDirs) {
+    addProjectRoot(path.resolve(dir));
   }
 
   return items;
@@ -259,7 +297,13 @@ export async function installAgentDocs(
   const homeDir = options.homeDir ?? os.homedir();
   const targets = options.targets && options.targets.length > 0 ? options.targets : [...ALL_GLOBAL_TARGETS];
   const dryRun = Boolean(options.dryRun);
-  const plan = resolvePlan(targets, homeDir, options.projectDir);
+  const extraProjectDirs = options.allT3Projects
+    ? await discoverT3ProjectDirs(
+        options.t3ProjectsDir ?? path.join(homeDir, ".t3", "projects"),
+        options.excludeProjects,
+      )
+    : [];
+  const plan = resolvePlan(targets, homeDir, options.projectDir, extraProjectDirs);
 
   const instructionBlock = buildInstructionBlock();
   const skillContent = buildSkillMarkdown();
@@ -309,7 +353,13 @@ export async function uninstallAgentDocs(
   const homeDir = options.homeDir ?? os.homedir();
   const targets = options.targets && options.targets.length > 0 ? options.targets : [...ALL_GLOBAL_TARGETS];
   const dryRun = Boolean(options.dryRun);
-  const plan = resolvePlan(targets, homeDir, options.projectDir);
+  const extraProjectDirs = options.allT3Projects
+    ? await discoverT3ProjectDirs(
+        options.t3ProjectsDir ?? path.join(homeDir, ".t3", "projects"),
+        options.excludeProjects,
+      )
+    : [];
+  const plan = resolvePlan(targets, homeDir, options.projectDir, extraProjectDirs);
 
   const operations: FileOperationResult[] = [];
 
