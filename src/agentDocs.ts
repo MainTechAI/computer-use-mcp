@@ -48,6 +48,7 @@ export function buildInstructionBlock(): string {
     "  3. Use `computer_zoom` for tiny text/icons and `computer_ui_tree` to inspect structured native UI controls.",
     "  4. Use `computer_batch` to run multi-step sequences (focus → click → shortcut → type → Enter → screenshot) in a single round-trip.",
     "- **Safety:** Never type passwords or operate password managers (`1password`, `bitwarden`, `keepass`, etc. are blocked by default). Ask the user for authentication or destructive confirmations. Moving the mouse to top-left `(0, 0)` triggers the emergency failsafe when enabled.",
+    "- **Memory updates (\"Remember that\"):** If the user asks to remember a preference, workflow, or rule and the target scope is ambiguous or you are unsure where to store it, ask the user where to save it before writing: (1) all vendors globally (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` + `~/.gemini/config/GEMINI.md`), (2) one specific vendor, or (3) the current project only (`AGENTS.md` / `CLAUDE.md`).",
     MARKER_END,
   ].join("\n");
 }
@@ -95,6 +96,13 @@ Use the local **\`computer-use\`** MCP server to inspect and control native desk
 - Never enter credentials, 2FA codes, or interact with password managers — ask the user to complete authentication.
 - Confirm with the user before destructive actions, purchases, sending messages, or changing OS security settings.
 - If \`COMPUTER_USE_FAILSAFE_CORNER=true\`, moving the physical mouse to top-left \`(0, 0)\` immediately halts input.
+
+## Cross-Vendor Memory Updates
+
+- When the user says *"Remember that..."* or asks to persist a rule/preference and the destination isn't explicit (or you are unsure where to write it), ask the user to choose:
+  1. **All vendors globally** (\`~/.claude/CLAUDE.md\`, \`~/.codex/AGENTS.md\`, \`~/.gemini/GEMINI.md\` & \`~/.gemini/config/GEMINI.md\`)
+  2. **A specific vendor only** (Claude, Codex, or Antigravity)
+  3. **This project only** (\`AGENTS.md\` / \`CLAUDE.md\` in the repository root)
 `;
 }
 

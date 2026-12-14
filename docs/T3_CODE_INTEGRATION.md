@@ -103,6 +103,10 @@ Because T3 Code orchestrates multiple agent vendors (**Claude, Codex, Antigravit
    - Stores concise global and per-project user memories (`id`, `scope: "global" | "project"`, `text`, `createdAt`, `sourceThreadId`).
 2. **Built-in T3 MCP Tools (`t3_memory_save`, `t3_memory_list`, `t3_memory_delete`)**:
    - Exposed through T3 Code's own `t3-code` MCP server so when a user says *"Remember that..."* in any thread on any provider, the agent calls `t3_memory_save`.
+   - **Clarify destination when unsure:** Whenever the scope/destination isn't obvious (e.g. could apply globally across all projects vs. only the current repo, or whether to also mirror into external vendor CLI files), the agent asks the user where to save the memory:
+     1. **Global T3 memory (all vendors & projects)**
+     2. **Current project only** (`project` scope / repo `AGENTS.md` & `CLAUDE.md`)
+     3. **Specific vendor(s) or external CLI sync** (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`)
 3. **Automatic Injection & Optional File Sync**:
    - T3 Code injects active global + project memories into `<t3_code_instructions>` at session start for **every** provider automatically.
    - Optionally mirrors a managed block (`<!-- t3-code-memory:start/end -->`, using the same idempotent upsert pattern implemented in `src/agentDocs.ts`) to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/GEMINI.md` so standalone CLIs stay in sync too.

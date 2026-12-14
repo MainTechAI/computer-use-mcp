@@ -40,3 +40,10 @@ Use the local **`computer-use`** MCP server to inspect and control native deskto
 - Never enter credentials, 2FA codes, or interact with password managers — ask the user to complete authentication.
 - Confirm with the user before destructive actions, purchases, sending messages, or changing OS security settings.
 - If `COMPUTER_USE_FAILSAFE_CORNER=true`, moving the physical mouse to top-left `(0, 0)` immediately halts input.
+
+## Cross-Vendor Memory Updates
+
+- When the user says *"Remember that..."* or asks to persist a rule/preference and the destination isn't explicit (or you are unsure where to write it), ask the user to choose:
+  1. **All vendors globally** (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` & `~/.gemini/config/GEMINI.md`)
+  2. **A specific vendor only** (Claude, Codex, or Antigravity)
+  3. **This project only** (`AGENTS.md` / `CLAUDE.md` in the repository root)

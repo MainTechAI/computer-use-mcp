@@ -88,6 +88,8 @@ describe("agentDocs", () => {
     const claudeContent = await fs.readFile(claudeMd, "utf8");
     expect(claudeContent).toContain("# Existing Claude Rules");
     expect(claudeContent).toContain("## Local Computer Use MCP (`computer-use`)");
+    expect(claudeContent).toContain('Memory updates ("Remember that")');
+    expect(claudeContent).toContain("ask the user where to save it");
 
     // Re-running is 100% idempotent
     const second = await installAgentDocs({

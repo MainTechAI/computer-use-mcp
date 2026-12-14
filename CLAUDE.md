@@ -13,4 +13,5 @@ This environment includes the local **`computer-use`** MCP server for native des
   3. Use `computer_zoom` for tiny text/icons and `computer_ui_tree` to inspect structured native UI controls.
   4. Use `computer_batch` to run multi-step sequences (focus → click → shortcut → type → Enter → screenshot) in a single round-trip.
 - **Safety:** Never type passwords or operate password managers (`1password`, `bitwarden`, `keepass`, etc. are blocked by default). Ask the user for authentication or destructive confirmations. Moving the mouse to top-left `(0, 0)` triggers the emergency failsafe when enabled.
+- **Memory updates ("Remember that"):** If the user asks to remember a preference, workflow, or rule and the target scope is ambiguous or you are unsure where to store it, ask the user where to save it before writing: (1) all vendors globally (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` + `~/.gemini/config/GEMINI.md`), (2) one specific vendor, or (3) the current project only (`AGENTS.md` / `CLAUDE.md`).
 <!-- computer-use-mcp:end -->
