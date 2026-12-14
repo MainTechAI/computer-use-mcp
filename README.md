@@ -46,7 +46,35 @@ npm run doctor
 
 # Print ready-to-paste T3 Code settings.json snippet
 node dist/index.js --print-t3-config
+
+# Install computer-use instructions & SKILL.md across Claude Code, Codex, and Antigravity
+npm run install-agent-docs
 ```
+
+---
+
+## Share Instructions & Skill Across All Providers (Claude, Codex, Antigravity)
+
+While T3 Code exposes `computer-use` automatically via MCP tool discovery, you can also install a managed instruction block and `computer-use` `SKILL.md` into your global agent config files with one idempotent command:
+
+```bash
+# Install into Claude (~/.claude), Codex (~/.codex), and Antigravity (~/.gemini)
+npm run install-agent-docs
+
+# Also install into every T3 Code project folder under ~/.t3/projects/*
+node dist/index.js --install-agent-docs --all-t3-projects
+
+# Also install AGENTS.md, CLAUDE.md, and .agents/skills/computer-use/SKILL.md into one project
+node dist/index.js --install-agent-docs --targets=all --project-dir=/path/to/repo
+
+# Preview without writing
+node dist/index.js --install-agent-docs --dry-run
+
+# Cleanly remove only the managed computer-use blocks and skills (preserves all other user rules)
+npm run uninstall-agent-docs
+```
+
+Managed sections are wrapped in `<!-- computer-use-mcp:start -->` / `<!-- computer-use-mcp:end -->`, so re-running updates in place without duplicating content and uninstalling never deletes your existing rules.
 
 ---
 

@@ -37,6 +37,21 @@ Once registered, open a new T3 Code thread and try:
 2. *"Take a `computer_screenshot` and describe what you see."*
 3. *"Launch Notepad with `computer_windows`, focus it, click inside it, and type 'Hello from T3 Code Computer Use!' using `computer_batch`."*
 
+### Sync Global Instructions & Skills Across Providers
+
+To make **Claude Code**, **Codex**, and **Antigravity** proactively aware of the `computer-use` MCP server in every workspace, run:
+
+```bash
+npm run install-agent-docs
+```
+
+This idempotently updates (preserving any existing user rules via `<!-- computer-use-mcp:start/end -->` markers):
+- **Claude Code:** `~/.claude/CLAUDE.md` and `~/.claude/skills/computer-use/SKILL.md`
+- **Codex:** `~/.codex/AGENTS.md` and `~/.codex/skills/computer-use/SKILL.md`
+- **Antigravity:** `~/.gemini/GEMINI.md`, `~/.gemini/config/GEMINI.md`, and `~/.gemini/config/skills/computer-use/SKILL.md`
+
+Pass `--targets=all --project-dir=<path>` to also install per-project `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/computer-use/SKILL.md`, or `npm run uninstall-agent-docs` to remove cleanly.
+
 ---
 
 ## 2. Platform Notes & Permissions
@@ -76,3 +91,24 @@ Researching `pingdotgg/t3code` shows that open PR [#51076](https://github.com/pi
 - **Batch execution without per-step focus thrashing** (addresses #52675): `computer_batch` executes multi-step pointer/keyboard sequences continuously with a single `focus_window` step instead of re-activating on every click.
 - **Clean worker shutdown**: `WindowsDesktopDriver.dispose()` closes stdin cleanly before terminating the worker so no input modifiers or app activations are left stuck.
 - **DPI & multi-monitor correctness**: Negative virtual-screen origins (e.g. a monitor left of primary) and fractional scaling (`125%`, `150%`, `175%`) are handled natively via `MOUSEEVENTF_VIRTUALDESK` + Per-Monitor DPI v2.
+
+---
+
+## 4. Proposed T3 Code Feature: Cross-Vendor Agent Memory ("Remember That")
+
+Because T3 Code orchestrates multiple agent vendors (**Claude, Codex, Antigravity, OpenCode, Grok Build, Kiro**) that each maintain separate memory files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`), saying *"Remember that..."* in one thread currently only persists inside that vendor (or not at all).
+
+### Proposed Architecture for `pingdotgg/t3code`
+1. **Shared Memory Store (`~/.t3/userdata/memory.json` + project override)**:
+   - Stores concise global and per-project user memories (`id`, `scope: "global" | "project"`, `text`, `createdAt`, `sourceThreadId`).
+2. **Built-in T3 MCP Tools (`t3_memory_save`, `t3_memory_list`, `t3_memory_delete`)**:
+   - Exposed through T3 Code's own `t3-code` MCP server so when a user says *"Remember that..."* in any thread on any provider, the agent calls `t3_memory_save`.
+   - **Clarify destination when unsure:** Whenever the scope/destination isn't obvious (e.g. could apply globally across all projects vs. only the current repo, or whether to also mirror into external vendor CLI files), the agent asks the user where to save the memory:
+     1. **Global T3 memory (all vendors & projects)**
+     2. **Current project only** (`project` scope / repo `AGENTS.md` & `CLAUDE.md`)
+     3. **Specific vendor(s) or external CLI sync** (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`)
+3. **Automatic Injection & Optional File Sync**:
+   - T3 Code injects active global + project memories into `<t3_code_instructions>` at session start for **every** provider automatically.
+   - Optionally mirrors a managed block (`<!-- t3-code-memory:start/end -->`, using the same idempotent upsert pattern implemented in `src/agentDocs.ts`) to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/GEMINI.md` so standalone CLIs stay in sync too.
+4. **Settings UI (`Settings → Memory`)**:
+   - View, edit, toggle, or delete saved memories per project or globally.

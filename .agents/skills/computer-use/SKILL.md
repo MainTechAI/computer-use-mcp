@@ -1,0 +1,50 @@
+---
+name: computer-use
+description: >-
+  Native desktop mouse, keyboard, screenshot, zoom, window, clipboard, and UI Automation control
+  through the local computer-use MCP server configured in T3 Code. Use when a task requires
+  seeing or operating native desktop applications on Windows, macOS, or Linux.
+---
+
+# Computer Use (`computer-use` MCP Server)
+
+Use the local **`computer-use`** MCP server to inspect and control native desktop apps on this machine.
+
+> Prefer T3 Code's `preview_*` tools for web pages inside T3 and `device_*` tools for mobile simulators/emulators unless the user asks to control a native desktop browser or desktop app directly.
+
+## Available Tools
+
+| Tool | Purpose |
+| --- | --- |
+| `computer_status` | Inspect displays, DPI scale factors, virtual desktop bounds, cursor position, active window, permissions, and safety policy |
+| `computer_screenshot` | Capture primary display, specific display, all displays, or a window with cursor crosshair and image-to-screen mapping |
+| `computer_zoom` | Crop `[x1, y1, x2, y2]` at 1:1 native PNG resolution and re-anchor coordinates to the zoomed region |
+| `computer_mouse` | `move`, `click`/`left_click`, `right_click`, `middle_click`, `double_click`, `triple_click`, `down`, `up`, `drag`, `scroll` |
+| `computer_keyboard` | Unicode `type`, key/chord `press` (e.g. `ctrl+shift+p`, `alt+tab`, `win+r`), `down`, `up`, `hold` |
+| `computer_batch` | Run up to 20 sequential actions (`focus_window`, `move`, `click`, `drag`, `scroll`, `type`, `press`, `wait`) + closing screenshot |
+| `computer_windows` | `list`, `active`, `focus`, `minimize`, `maximize`, `restore`, `resize`, `close`, `launch` |
+| `computer_ui_tree` | Inspect native UI Automation / accessibility controls with `@screen` and `@img` click centers (password fields redacted) |
+| `computer_clipboard` | `get` / `set` system clipboard plain text |
+| `computer_wait` | Wait 50–10000ms with optional closing screenshot |
+
+## Recommended Loop
+
+1. Call `computer_screenshot` (or `computer_status`) to observe the screen and set the active image coordinate space.
+2. Target UI elements using coordinates directly from the screenshot (`coordSpace: "image"` is default) or inspect exact control centers with `computer_ui_tree`.
+3. For tiny labels or dense controls, call `computer_zoom` first, then click inside the zoomed PNG.
+4. Combine multi-step sequences (e.g. `focus_window` → `click` → `ctrl+a` → `type` → `Enter`) into `computer_batch` for speed.
+5. Verify the outcome using the returned closing screenshot before continuing.
+
+## Safety Rules
+
+- Never enter credentials, 2FA codes, or interact with password managers — ask the user to complete authentication.
+- Confirm with the user before destructive actions, purchases, sending messages, or changing OS security settings.
+- If `COMPUTER_USE_FAILSAFE_CORNER=true`, moving the physical mouse to top-left `(0, 0)` immediately halts input.
+
+## Cross-Vendor Memory Updates
+
+- When the user says *"Remember that..."* or asks to persist a rule/preference and the destination isn't explicit (or you are unsure where to write it), ask the user to choose:
+  1. **All vendors globally** (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md` & `~/.gemini/config/GEMINI.md`)
+  2. **A specific vendor only** (Claude, Codex, or Antigravity)
+  3. **This project only** (`AGENTS.md` / `CLAUDE.md` in the repository root)
+  4. **All T3 Code projects** (`~/.t3/projects/*`, which can be synced with `--all-t3-projects`)

@@ -3,6 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
+import {
+  installAgentDocs,
+  parseTargetsArg,
+  uninstallAgentDocs,
+} from "./agentDocs.js";
 import { createDesktopDriver } from "./drivers/index.js";
 import { loadPolicyFromEnv } from "./policy.js";
 import { createComputerUseServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
@@ -12,11 +17,21 @@ function printHelp(): void {
 Local native Computer Use MCP server for T3 Code (Windows, macOS, Linux).
 
 Usage:
-  computer-use-mcp-t3-code                  Start MCP server over stdio (default)
-  computer-use-mcp-t3-code --check          Run native driver diagnostics + self-test screenshot
-  computer-use-mcp-t3-code --print-t3-config Print T3 Code ~/.t3/userdata/settings.json snippet
-  computer-use-mcp-t3-code --version        Print version
-  computer-use-mcp-t3-code --help           Print help
+  computer-use-mcp-t3-code                        Start MCP server over stdio (default)
+  computer-use-mcp-t3-code --check                Run native driver diagnostics + self-test screenshot
+  computer-use-mcp-t3-code --print-t3-config      Print T3 Code ~/.t3/userdata/settings.json snippet
+  computer-use-mcp-t3-code --install-agent-docs   Install computer-use instructions & SKILL.md into Claude, Codex, and Antigravity
+  computer-use-mcp-t3-code --uninstall-agent-docs Remove managed computer-use instructions & SKILL.md cleanly
+  computer-use-mcp-t3-code --version              Print version
+  computer-use-mcp-t3-code --help                 Print help
+
+Options for --install-agent-docs / --uninstall-agent-docs:
+  --targets=<list>          Comma-separated targets: claude,codex,antigravity,project,all (default: claude,codex,antigravity)
+  --project-dir=<path>      Project root used when "project" or "all" is included (default: cwd)
+  --all-t3-projects         Also sync every project folder under ~/.t3/projects
+  --t3-projects-dir=<path>  Override ~/.t3/projects directory for --all-t3-projects
+  --exclude=<csv>           Comma-separated project folder names to skip with --all-t3-projects
+  --dry-run                 Preview changes without writing or deleting files
 
 Environment variables:
   COMPUTER_USE_ALLOWED_APPS      Optional CSV allowlist of process names/window titles
@@ -27,6 +42,19 @@ Environment variables:
   COMPUTER_USE_DRY_RUN           "true" to validate input actions without injecting OS events
 `;
   process.stdout.write(text);
+}
+
+function readOptionValue(args: string[], flag: string): string | undefined {
+  const prefix = `${flag}=`;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i].startsWith(prefix)) {
+      return args[i].slice(prefix.length);
+    }
+    if (args[i] === flag && i + 1 < args.length) {
+      return args[i + 1];
+    }
+  }
+  return undefined;
 }
 
 function printT3Config(): void {
@@ -127,6 +155,48 @@ async function main(): Promise<void> {
   }
   if (args.includes("--check") || args.includes("doctor")) {
     await runDoctor();
+    return;
+  }
+  if (args.includes("--install-agent-docs") || args.includes("install-agent-docs")) {
+    const targets = parseTargetsArg(readOptionValue(args, "--targets"));
+    const projectDir = readOptionValue(args, "--project-dir");
+    const allT3Projects = args.includes("--all-t3-projects");
+    const t3ProjectsDir = readOptionValue(args, "--t3-projects-dir");
+    const excludeProjects = (readOptionValue(args, "--exclude") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const dryRun = args.includes("--dry-run");
+    const report = await installAgentDocs({
+      targets,
+      projectDir,
+      allT3Projects,
+      t3ProjectsDir,
+      excludeProjects,
+      dryRun,
+    });
+    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    return;
+  }
+  if (args.includes("--uninstall-agent-docs") || args.includes("uninstall-agent-docs")) {
+    const targets = parseTargetsArg(readOptionValue(args, "--targets"));
+    const projectDir = readOptionValue(args, "--project-dir");
+    const allT3Projects = args.includes("--all-t3-projects");
+    const t3ProjectsDir = readOptionValue(args, "--t3-projects-dir");
+    const excludeProjects = (readOptionValue(args, "--exclude") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const dryRun = args.includes("--dry-run");
+    const report = await uninstallAgentDocs({
+      targets,
+      projectDir,
+      allT3Projects,
+      t3ProjectsDir,
+      excludeProjects,
+      dryRun,
+    });
+    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return;
   }
   await runStdioServer();

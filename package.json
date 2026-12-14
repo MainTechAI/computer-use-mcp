@@ -11,6 +11,9 @@
   "files": [
     "dist",
     "native",
+    ".agents",
+    "AGENTS.md",
+    "CLAUDE.md",
     "README.md",
     "docs",
     "assets"
@@ -20,6 +23,8 @@
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "doctor": "node dist/index.js --check",
+    "install-agent-docs": "node dist/index.js --install-agent-docs",
+    "uninstall-agent-docs": "node dist/index.js --uninstall-agent-docs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
