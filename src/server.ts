@@ -1005,18 +1005,14 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
     },
     async (args) => {
       try {
-        let targetId = args.windowId;
-        if (!targetId && (args.title || args.processName)) {
-          const win = await findMatchingWindow(driver, {
-            title: args.title,
-            processName: args.processName,
-          });
-          assertTargetWindowAllowed(policy, win);
-          targetId = win.id;
-        }
+        const target = args.windowId || args.title || args.processName
+          ? await findMatchingWindow(driver, args)
+          : await driver.getActiveWindow();
+        if (!target) throw new Error("No focused window. Use computer_windows to select one.");
+        assertTargetWindowAllowed(policy, target);
 
         const tree = await driver.getUiTree({
-          windowId: targetId,
+          windowId: target.id,
           query: args.query,
           roles: args.roles,
           maxDepth: args.maxDepth ?? 6,
@@ -1109,14 +1105,45 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
   // 10. computer_wait
   server.tool(
     "computer_wait",
-    "Wait for a UI transition or animation (50-10000 ms), optionally returning a fresh screenshot.",
+    "Wait a fixed delay or until a named control becomes visible and enabled in the focused window. Use untilText to avoid guessing delays.",
     {
       ms: z.number().int().min(50).max(10000).describe("Wait duration in milliseconds."),
+      untilText: z.string().trim().min(1).max(200).optional().describe("Accessible name contains this text. ms becomes the timeout. No input is sent."),
       screenshotAfter: z.boolean().optional().describe("Return a fresh screenshot after waiting. Default: true."),
     },
     async (args) => {
       try {
-        await sleep(args.ms);
+        const result: Record<string, unknown> = { waitedMs: args.ms };
+        if (args.untilText) {
+          const start = performance.now();
+          const target = await driver.getActiveWindow();
+          if (!target) throw new Error("No focused window.");
+          const needle = args.untilText.toLowerCase();
+          while (true) {
+            const active = await driver.getActiveWindow();
+            if (!active || active.id !== target.id) throw new Error("Focus changed. Take a new screenshot.");
+            assertTargetWindowAllowed(policy, active);
+            const tree = await driver.getUiTree({ windowId: target.id, query: args.untilText, maxElements: 100 });
+            const match = tree.elements.find(el => !el.isPassword && !el.isOffscreen && el.isEnabled &&
+              el.name.toLowerCase().includes(needle));
+            const elapsed = Math.round(performance.now() - start);
+            result.waitedMs = elapsed;
+            if (match) {
+              result.matched = true;
+              result.windowId = target.id;
+              result.role = match.role;
+              result.screen = match.center;
+              break;
+            }
+            if (elapsed >= args.ms) {
+              result.matched = false;
+              break;
+            }
+            await sleep(Math.min(args.ms - elapsed, 200));
+          }
+        } else {
+          await sleep(args.ms);
+        }
         if (args.screenshotAfter !== false) {
           const shot = await driver.screenshot({
             display: state.lastCapture?.displayIndex ?? undefined,
@@ -1124,10 +1151,10 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
             showCursor: true,
           });
           state.lastCapture = shot.mapping;
-          return formatScreenshotPayload(shot, { waitedMs: args.ms });
+          return formatScreenshotPayload(shot, result);
         }
         return {
-          content: [{ type: "text", text: JSON.stringify({ waitedMs: args.ms }, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
         };
       } catch (err) {
         return formatError(err);

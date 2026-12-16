@@ -382,6 +382,21 @@ describe("Computer Use MCP server", () => {
     expect(text).toContain("(password)");
   });
 
+  it("waits for visible controls without returning sensitive fields or a screenshot", async () => {
+    const { client, driver } = await setupTestPair();
+    const wait = async (untilText: string) => {
+      const result = await client.callTool({ name: "computer_wait", arguments: { ms: 50, untilText, screenshotAfter: false } });
+      expect(result.content).toHaveLength(1);
+      return JSON.parse((result.content as Array<{ text: string }>)[0].text);
+    };
+    expect(await wait("SAVE")).toMatchObject({ matched: true, screen: { x: 640, y: 415 } });
+    expect(await wait("Password")).toMatchObject({ matched: false });
+    expect(driver.events).toEqual([]);
+    const denied = await client.callTool({ name: "computer_ui_tree", arguments: { windowId: "202" } });
+    expect(denied.isError).toBe(true);
+    await client.close();
+  });
+
   it("reads and writes system clipboard", async () => {
     const { client } = await setupTestPair();
     await client.callTool({
