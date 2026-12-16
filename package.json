@@ -26,7 +26,8 @@
     "install-agent-docs": "node dist/index.js --install-agent-docs",
     "uninstall-agent-docs": "node dist/index.js --uninstall-agent-docs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:package": "node test/package-smoke.mjs"
   },
   "keywords": [
     "mcp",
@@ -48,12 +49,12 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
-    "vitest": "^3.1.4"
+    "vitest": "^5.1.2"
   }
 }
