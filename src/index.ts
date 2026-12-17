@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { DrainingTransport } from "./stdio.js";
+import { probe } from "./probe.js";
 
 import {
   installAgentDocs,
@@ -18,6 +19,7 @@ Local native Computer Use MCP server for T3 Code (Windows, macOS, Linux).
 
 Usage:
   computer-use-mcp-t3-code                        Start MCP server over stdio (default)
+  computer-use-mcp-t3-code --probe                Verify stdio tool discovery and native status without a screenshot
   computer-use-mcp-t3-code --check                Run native driver diagnostics + self-test screenshot
   computer-use-mcp-t3-code --print-t3-config      Print T3 Code ~/.t3/userdata/settings.json snippet
   computer-use-mcp-t3-code --install-agent-docs   Install computer-use instructions & SKILL.md into Claude, Codex, and Antigravity
@@ -116,26 +118,27 @@ async function runDoctor(): Promise<void> {
 async function runStdioServer(): Promise<void> {
   const driver = createDesktopDriver();
   const server = createComputerUseServer({ driver });
-  const transport = new StdioServerTransport();
-
-  const cleanup = async () => {
+  const transport = new DrainingTransport();
+  let closing = false;
+  const shutdown = async () => {
+    if (closing) return;
+    closing = true;
+    process.stdin.pause();
+    const deadline = setTimeout(() => process.exit(1), 16_000);
     try {
+      await transport.drain(15_000);
+      await server.close();
+    } finally {
       await driver.dispose();
-    } catch {
-      // ignore
+      clearTimeout(deadline);
     }
   };
-
-  process.on("SIGINT", () => {
-    void cleanup().finally(() => process.exit(0));
-  });
-  process.on("SIGTERM", () => {
-    void cleanup().finally(() => process.exit(0));
-  });
-  process.stdin.on("end", () => {
-    void cleanup();
-  });
-
+  const close = () => void shutdown().catch(() => { process.exitCode = 1; });
+  process.on("SIGINT", close);
+  process.on("SIGTERM", close);
+  process.stdin.once("end", close);
+  process.stdout.once("error", close);
+  transport.onclose = close;
   await server.connect(transport);
 }
 
@@ -151,6 +154,10 @@ async function main(): Promise<void> {
   }
   if (args.includes("--print-t3-config")) {
     printT3Config();
+    return;
+  }
+  if (args.includes("--probe")) {
+    process.stdout.write(JSON.stringify(await probe(fileURLToPath(import.meta.url)), null, 2) + "\n");
     return;
   }
   if (args.includes("--check") || args.includes("doctor")) {

@@ -24,6 +24,15 @@ try {
   const result = await client.callTool({ name: "computer_wait", arguments: { ms: 50, screenshotAfter: false } });
   assert.equal(result.isError ?? false, false);
   assert.equal(JSON.parse(result.content[0].text).waitedMs, 50);
+  const messages = [1, 2].map(id => JSON.stringify({
+    jsonrpc: "2.0", id, method: "tools/call",
+    params: { name: "computer_wait", arguments: { ms: id * 50, screenshotAfter: false } },
+  }));
+  const replies = execFileSync(process.execPath, [join(root, "dist/index.js")], {
+    input: messages.join("\n") + "\n", encoding: "utf8", timeout: 10000,
+  }).trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(replies.map(r => r.id).sort(), [1, 2]);
+  assert.ok(replies.every(r => r.result && !r.result.isError));
   console.log("Installed tarball, negotiated MCP and called computer_wait.");
 } finally {
   await client.close();

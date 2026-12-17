@@ -153,6 +153,7 @@ Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print t
 npm run typecheck   # TypeScript strict type check
 npm test            # Vitest unit + in-memory MCP protocol integration suite
 npm run build       # Compile TypeScript -> dist/
+node dist/index.js --probe  # Check a new stdio session without capturing the desktop
 npm run doctor      # Live native OS driver & screenshot self-test
 ```
 
@@ -161,3 +162,10 @@ npm run doctor      # Live native OS driver & screenshot self-test
 ## License
 
 MIT
+
+
+### When a thread cannot see desktop tools
+
+Run `node dist/index.js --probe` from the built project. It starts a fresh client, negotiates stdio, lists tools and requests native status without printing window titles. If this succeeds but an agent lacks tools, check that its provider has computer-use enabled and reconnect the session. A local probe cannot inspect an existing provider session.
+
+For a transition, try `computer_wait({ untilText: "Save", ms: 3000, screenshotAfter: false })`. It checks accessible names within the original foreground window and returns a physical `screen` point when matched. On `matched: false`, inspect a fresh screenshot. A native accessibility call may outlast the polling deadline. Focus changes abort the wait.
