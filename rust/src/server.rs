@@ -148,7 +148,7 @@ impl<D: Driver> Session<D> {
                     "Cannot capture minimized window '{}'. Restore it first.",
                     w["title"].as_str().unwrap_or("")
                 );
-                if p["region"].is_null() {
+                if p["region"].is_null() && w["bounds"].is_object() {
                     p["region"] = w["bounds"].clone();
                 }
             }

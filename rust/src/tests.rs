@@ -30,7 +30,7 @@ impl Driver for Fake {
             "screenshot" => {
                 f.sent.push((method.into(), p.clone()));
                 let mut m = json!({"originX":-1600,"originY":0,"imageWidth":800,"imageHeight":450,"scaleX":2,"scaleY":2});
-                if let Some(r) = p.get("region") {
+                if let Some(r) = p.get("region").filter(|v| v.is_object()) {
                     m = json!({"originX":r["x"],"originY":r["y"],"imageWidth":r["width"],"imageHeight":r["height"],"scaleX":1,"scaleY":1});
                 }
                 let mut shot = json!({"base64":"YWJj","mimeType":"image/png","mapping":m,"cursor":f.cursor});
@@ -60,7 +60,7 @@ impl Driver for Fake {
 }
 fn setup(policy: Policy) -> (Protocol<Fake>, Fake) {
     let f = Rc::new(RefCell::new(Fixture {
-        window: json!({"id":"5","pid":14,"processName":"Example","title":"Test","isMinimized":false}),
+        window: json!({"id":"5","pid":14,"processName":"Example","title":"Test","isMinimized":false,"bounds":{"x":-1600,"y":0,"width":800,"height":450}}),
         extra_windows: vec![],
         cursor: json!({"x":10,"y":10}),
         cursor_over_target: None,
