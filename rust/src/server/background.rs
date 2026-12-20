@@ -26,8 +26,13 @@ impl<D: Driver> Session<D> {
         }
         let target = self.find(a)?;
         ensure!(
-            target["isMinimized"] == false && target["pid"].as_u64().unwrap_or_default() > 0,
-            "Window minimized or missing PID"
+            target["isMinimized"] == false,
+            "Target window '{}' is minimized. Restore it before using background controls.",
+            target["title"].as_str().unwrap_or("")
+        );
+        ensure!(
+            target["pid"].as_u64().unwrap_or_default() > 0,
+            "Target window has no identifiable process ID"
         );
         let mut p = json!({"window":target,"action":op});
         if op == "inspect" {
@@ -62,17 +67,22 @@ impl<D: Driver> Session<D> {
         }
 
         let id = required(a, "ref")?;
-        let control = self
-            .snapshot
-            .as_ref()
-            .filter(|s| {
-                Instant::now() < s.expires
-                    && ["id", "pid", "processName", "title"]
-                        .iter()
-                        .all(|k| s.target[*k] == target[*k])
-            })
-            .and_then(|s| s.refs.get(id))
-            .context("Stale ref. Inspect this window again")?;
+        let snap = self.snapshot.as_ref().context(
+            "No active background inspection. Call computer_background with action=\"inspect\" first.",
+        )?;
+        ensure!(
+            Instant::now() < snap.expires,
+            "Background ref expired (refs are valid for 60 seconds). Inspect this window again."
+        );
+        ensure!(
+            ["id", "pid", "processName", "title"]
+                .iter()
+                .all(|k| snap.target[*k] == target[*k]),
+            "Target window changed since the last inspection (or ref belongs to a different window). Inspect this window again."
+        );
+        let control = snap.refs.get(id).with_context(|| {
+            format!("Unknown ref '{id}' for this window. Inspect this window again.")
+        })?;
         ensure!(
             control["actions"]
                 .as_array()

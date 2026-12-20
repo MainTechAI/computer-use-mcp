@@ -2,17 +2,28 @@ use super::*;
 use anyhow::{Context, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::time::{SystemTime, UNIX_EPOCH};
+use windows_sys::Win32::Storage::Xps::PrintWindow;
 
-// The DIB and both DCs stay on the creating thread. Release everything on
-// partial initialization, failed blits and encoder errors as well as success.
+const MAX_CAPTURE_PIXELS: i64 = 32_000_000;
+
+fn top_down_dib_info(width: i32, height: i32) -> BITMAPINFO {
+    let mut info = BITMAPINFO::default();
+    let header = &mut info.bmiHeader;
+    header.biSize = size_of_val(header) as u32;
+    header.biWidth = width;
+    header.biHeight = -height; // top-down BGRA with no row padding
+    header.biPlanes = 1;
+    header.biBitCount = 32;
+    info
+}
+
 #[derive(Default)]
-struct Surface {
-    screen: HDC,
+struct MemoryBitmap {
     dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
 }
-impl Drop for Surface {
+impl Drop for MemoryBitmap {
     fn drop(&mut self) {
         unsafe {
             if !self.old.is_null() {
@@ -24,6 +35,43 @@ impl Drop for Surface {
             if !self.bitmap.is_null() {
                 DeleteObject(self.bitmap);
             }
+        }
+    }
+}
+impl MemoryBitmap {
+    unsafe fn alloc(screen: HDC, width: i32, height: i32) -> Result<(Self, *mut u8)> {
+        ensure!(
+            width > 0 && height > 0 && i64::from(width) * i64::from(height) <= MAX_CAPTURE_PIXELS,
+            "Capture too large. Set maxHeight or select one display"
+        );
+        let info = top_down_dib_info(width, height);
+        let mut bits = null_mut();
+        let mut mem = Self::default();
+        unsafe {
+            mem.dc = CreateCompatibleDC(screen);
+            ensure!(!mem.dc.is_null(), "No capture DC");
+            mem.bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            ensure!(
+                !mem.bitmap.is_null() && !bits.is_null(),
+                "Could not allocate screenshot"
+            );
+            mem.old = SelectObject(mem.dc, mem.bitmap);
+            ensure!(!mem.old.is_null(), "Could not select screenshot bitmap");
+        }
+        Ok((mem, bits.cast()))
+    }
+}
+
+// The DIB and both DCs stay on the creating thread. Release everything on
+// partial initialization, failed blits and encoder errors as well as success.
+#[derive(Default)]
+struct Surface {
+    screen: HDC,
+    output: MemoryBitmap,
+}
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
             if !self.screen.is_null() {
                 ReleaseDC(null_mut(), self.screen);
             }
@@ -31,78 +79,120 @@ impl Drop for Surface {
     }
 }
 impl Surface {
-    fn capture(&mut self, source: [i32; 4], width: i32, height: i32) -> Result<&mut [u8]> {
+    fn blit_from(
+        &mut self,
+        src_dc: HDC,
+        source: [i32; 4],
+        width: i32,
+        height: i32,
+        rop: u32,
+    ) -> Result<&mut [u8]> {
         let [x, y, w, h] = source;
-        ensure!(
-            width > 0 && height > 0 && i64::from(width) * i64::from(height) <= 32_000_000,
-            "Capture too large. Set maxHeight or select one display"
-        );
-        let mut info = BITMAPINFO::default();
-        let header = &mut info.bmiHeader;
-        header.biSize = size_of_val(header) as u32;
-        header.biWidth = width;
-        header.biHeight = -height; // top-down BGRA with no row padding
-        header.biPlanes = 1;
-        header.biBitCount = 32;
-        let mut bits = null_mut();
         unsafe {
-            self.screen = GetDC(null_mut());
-            ensure!(!self.screen.is_null(), "No screen DC");
-            self.dc = CreateCompatibleDC(self.screen);
-            ensure!(!self.dc.is_null(), "No capture DC");
-            self.bitmap =
-                CreateDIBSection(self.screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            ensure!(
-                !self.bitmap.is_null() && !bits.is_null(),
-                "Could not allocate screenshot"
-            );
-            self.old = SelectObject(self.dc, self.bitmap);
-            ensure!(!self.old.is_null(), "Could not select screenshot bitmap");
+            let (output, bits) = MemoryBitmap::alloc(self.screen, width, height)?;
+            self.output = output;
             let ok = if width == w && height == h {
-                BitBlt(self.dc, 0, 0, w, h, self.screen, x, y, SRCCOPY | CAPTUREBLT)
+                BitBlt(self.output.dc, 0, 0, w, h, src_dc, x, y, rop)
             } else {
-                SetStretchBltMode(self.dc, HALFTONE);
-                SetBrushOrgEx(self.dc, 0, 0, null_mut());
-                StretchBlt(
-                    self.dc,
-                    0,
-                    0,
-                    width,
-                    height,
-                    self.screen,
-                    x,
-                    y,
-                    w,
-                    h,
-                    SRCCOPY | CAPTUREBLT,
-                )
+                SetStretchBltMode(self.output.dc, HALFTONE);
+                SetBrushOrgEx(self.output.dc, 0, 0, null_mut());
+                StretchBlt(self.output.dc, 0, 0, width, height, src_dc, x, y, w, h, rop)
             };
             ensure!(ok != 0 && GdiFlush() != 0, "Desktop capture failed");
             // GDI has finished writing the entire 32bpp DIB. The borrow cannot
             // outlive this Surface and no more GDI calls touch it until drop.
             Ok(std::slice::from_raw_parts_mut(
-                bits.cast(),
+                bits,
                 (width * height * 4) as usize,
             ))
         }
     }
+
+    fn capture_screen(&mut self, source: [i32; 4], width: i32, height: i32) -> Result<&mut [u8]> {
+        unsafe {
+            self.screen = GetDC(null_mut());
+            ensure!(!self.screen.is_null(), "No screen DC");
+        }
+        self.blit_from(self.screen, source, width, height, SRCCOPY | CAPTUREBLT)
+    }
+
+    fn capture_window(
+        &mut self,
+        hwnd: HWND,
+        win_size: [i32; 2],
+        crop: [i32; 4],
+        width: i32,
+        height: i32,
+    ) -> Result<&mut [u8]> {
+        let [win_w, win_h] = win_size;
+        unsafe {
+            self.screen = GetDC(null_mut());
+            ensure!(!self.screen.is_null(), "No screen DC");
+            let (win_buf, _) = MemoryBitmap::alloc(self.screen, win_w, win_h)?;
+            let rendered = PrintWindow(hwnd, win_buf.dc, PW_RENDERFULLCONTENT) != 0
+                || PrintWindow(hwnd, win_buf.dc, 0) != 0;
+            ensure!(
+                rendered && GdiFlush() != 0,
+                "Could not capture window directly (it may be protected, elevated, or closed)"
+            );
+            self.blit_from(win_buf.dc, crop, width, height, SRCCOPY)
+        }
+    }
 }
-fn area(p: &V) -> Result<(V, V, String)> {
+
+enum Target {
+    Screen {
+        bounds: V,
+        index: V,
+        label: String,
+    },
+    Window {
+        hwnd: HWND,
+        bounds: V,
+        label: String,
+    },
+}
+
+fn target(p: &V) -> Result<Target> {
     if p["region"].is_object() {
-        return Ok((p["region"].clone(), V::Null, "region".into()));
+        return Ok(Target::Screen {
+            bounds: p["region"].clone(),
+            index: V::Null,
+            label: "region".into(),
+        });
     }
     if let Some(id) = p["windowId"].as_str() {
         let h = id.parse::<isize>()? as HWND;
+        ensure!(
+            unsafe { IsWindow(h) } != 0,
+            "Window {id} no longer exists. List windows again."
+        );
         let w = window(h, unsafe { GetForegroundWindow() });
         ensure!(
-            w["isMinimized"] == false && unsafe { IsWindowVisible(h) } != 0,
-            "Window unavailable"
+            w["pid"] == p["pid"],
+            "Window {id} changed before capture. List windows again."
         );
-        ensure!(w["pid"] == p["pid"], "Window changed before capture");
-        return Ok((w["bounds"].clone(), V::Null, format!("window {id}")));
+        let title = w["title"].as_str().unwrap_or(id);
+        ensure!(
+            w["isMinimized"] == false,
+            "Cannot capture minimized window '{title}'. Restore it first."
+        );
+        ensure!(
+            unsafe { IsWindowVisible(h) } != 0,
+            "Window '{title}' is not visible."
+        );
+        return Ok(Target::Window {
+            hwnd: h,
+            bounds: w["bounds"].clone(),
+            label: format!("window {id}"),
+        });
     }
     if p["display"] == "all" {
-        return Ok((desktop(), V::Null, "all displays".into()));
+        return Ok(Target::Screen {
+            bounds: desktop(),
+            index: V::Null,
+            label: "all displays".into(),
+        });
     }
     let list = displays()?;
     let Some(m) = list.iter().find(|m| {
@@ -114,11 +204,24 @@ fn area(p: &V) -> Result<(V, V, String)> {
     }) else {
         bail!("No such display")
     };
-    Ok((
-        m["bounds"].clone(),
-        m["index"].clone(),
-        format!("display {}", m["index"]),
-    ))
+    Ok(Target::Screen {
+        bounds: m["bounds"].clone(),
+        index: m["index"].clone(),
+        label: format!("display {}", m["index"]),
+    })
+}
+
+fn cursor_over_window(hwnd: HWND, pt: &V) -> bool {
+    let (Some(x), Some(y)) = (pt["x"].as_i64(), pt["y"].as_i64()) else {
+        return false;
+    };
+    unsafe {
+        let under = WindowFromPoint(POINT {
+            x: x as i32,
+            y: y as i32,
+        });
+        !under.is_null() && (under == hwnd || GetAncestor(under, GA_ROOT) == hwnd)
+    }
 }
 
 fn mark(pixels: &mut [u8], w: i32, h: i32, x: i32, y: i32) {
@@ -144,32 +247,68 @@ fn mark(pixels: &mut [u8], w: i32, h: i32, x: i32, y: i32) {
 }
 
 pub(super) fn screenshot(p: &V) -> Result<V> {
-    let (b, index, label) = area(p)?;
-    let d = desktop();
-    let clip = |k: &str, size: &str| -> Result<(i32, i32)> {
-        let a = b[k].as_i64().context("Missing bounds")?;
-        let start = a.max(d[k].as_i64().unwrap());
-        let end = (a + b[size].as_i64().unwrap_or(0))
-            .min(d[k].as_i64().unwrap() + d[size].as_i64().unwrap());
-        ensure!(end > start, "Capture outside the desktop");
-        Ok((start as i32, (end - start) as i32))
-    };
-    let (x, w) = clip("x", "width")?;
-    let (y, h) = clip("y", "height")?;
-    let ratio = (p["maxWidth"].as_f64().unwrap_or(1280.0) / f64::from(w))
-        .min(p["maxHeight"].as_f64().unwrap_or(65535.0) / f64::from(h))
-        .min(1.0);
-    let scaled = |n: i32| (f64::from(n) * ratio).round().max(1.0) as i32;
-    let (iw, ih) = (scaled(w), scaled(h));
     let mut surface = Surface::default();
-    let pixels = surface.capture([x, y, w, h], iw, ih)?;
+    let (x, y, w, h, iw, ih, index, label, target_hwnd, pixels) = match target(p)? {
+        Target::Screen {
+            bounds: b,
+            index,
+            label,
+        } => {
+            let d = desktop();
+            let clip = |k: &str, size: &str| -> Result<(i32, i32)> {
+                let a = b[k].as_i64().context("Missing bounds")?;
+                let start = a.max(d[k].as_i64().unwrap());
+                let end = (a + b[size].as_i64().unwrap_or(0))
+                    .min(d[k].as_i64().unwrap() + d[size].as_i64().unwrap());
+                ensure!(end > start, "Capture outside the desktop");
+                Ok((start as i32, (end - start) as i32))
+            };
+            let (x, w) = clip("x", "width")?;
+            let (y, h) = clip("y", "height")?;
+            let (iw, ih) = scaled_size(w, h, p);
+            let pixels = surface.capture_screen([x, y, w, h], iw, ih)?;
+            (x, y, w, h, iw, ih, index, label, None, pixels)
+        }
+        Target::Window {
+            hwnd,
+            bounds: b,
+            label,
+        } => {
+            let mut win_rect = RECT::default();
+            ensure!(
+                unsafe { GetWindowRect(hwnd, &mut win_rect) } != 0,
+                "Could not read window bounds"
+            );
+            let win_w = win_rect.right.saturating_sub(win_rect.left);
+            let win_h = win_rect.bottom.saturating_sub(win_rect.top);
+            ensure!(win_w > 0 && win_h > 0, "Window has empty bounds");
+            let frame_x = b["x"].as_i64().context("Missing bounds")? as i32;
+            let frame_y = b["y"].as_i64().context("Missing bounds")? as i32;
+            let frame_w = b["width"].as_i64().unwrap_or(0) as i32;
+            let frame_h = b["height"].as_i64().unwrap_or(0) as i32;
+            // PrintWindow renders relative to GetWindowRect; crop to DWM visible frame bounds.
+            let left = frame_x.max(win_rect.left);
+            let top = frame_y.max(win_rect.top);
+            let right = frame_x.saturating_add(frame_w).min(win_rect.right);
+            let bottom = frame_y.saturating_add(frame_h).min(win_rect.bottom);
+            let (x, y, w, h) = if right > left && bottom > top {
+                (left, top, right - left, bottom - top)
+            } else {
+                (win_rect.left, win_rect.top, win_w, win_h)
+            };
+            let crop = [x - win_rect.left, y - win_rect.top, w, h];
+            let (iw, ih) = scaled_size(w, h, p);
+            let pixels = surface.capture_window(hwnd, [win_w, win_h], crop, iw, ih)?;
+            (x, y, w, h, iw, ih, V::Null, label, Some(hwnd), pixels)
+        }
+    };
     let pt = cursor()?;
     let mapping = json!({"originX":x,"originY":y,"sourceWidth":w,"sourceHeight":h,
         "imageWidth":iw,"imageHeight":ih,"scaleX":f64::from(w)/f64::from(iw),"scaleY":f64::from(h)/f64::from(ih),
         "displayIndex":index,"label":label,"capturedAt":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()});
-    if p["showCursor"] != false
-        && let Some(at) = crate::geometry::image_point(&pt, &mapping)
-    {
+    let draw_cursor =
+        p["showCursor"] != false && target_hwnd.is_none_or(|hwnd| cursor_over_window(hwnd, &pt));
+    if draw_cursor && let Some(at) = crate::geometry::image_point(&pt, &mapping) {
         mark(
             pixels,
             iw,
@@ -202,4 +341,12 @@ pub(super) fn screenshot(p: &V) -> Result<V> {
     let mut shot = json!({"mapping":mapping,"cursor":pt,"activeWindow":active(),"mimeType":mime});
     shot["base64"] = V::String(STANDARD.encode(out));
     Ok(shot)
+}
+
+fn scaled_size(w: i32, h: i32, p: &V) -> (i32, i32) {
+    let ratio = (p["maxWidth"].as_f64().unwrap_or(1280.0) / f64::from(w))
+        .min(p["maxHeight"].as_f64().unwrap_or(65535.0) / f64::from(h))
+        .min(1.0);
+    let scaled = |n: i32| (f64::from(n) * ratio).round().max(1.0) as i32;
+    (scaled(w), scaled(h))
 }

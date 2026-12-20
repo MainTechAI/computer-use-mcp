@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 struct Fixture {
     window: V,
+    extra_windows: Vec<V>,
     cursor: V,
     sent: Vec<(String, V)>,
 }
@@ -19,7 +20,11 @@ impl Driver for Fake {
             "getStatus" => json!({"virtualBounds":{"x":-1600,"y":0,"width":3520,"height":1080}}),
             "getCursorPosition" => f.cursor.clone(),
             "getActiveWindow" => f.window.clone(),
-            "listWindows" => json!({"windows":[f.window]}),
+            "listWindows" => {
+                let mut windows = vec![f.window.clone()];
+                windows.extend(f.extra_windows.iter().cloned());
+                json!({"windows": windows})
+            }
             "screenshot" => {
                 let mut m = json!({"originX":-1600,"originY":0,"imageWidth":800,"imageHeight":450,"scaleX":2,"scaleY":2});
                 if let Some(r) = p.get("region") {
@@ -49,6 +54,7 @@ impl Driver for Fake {
 fn setup(policy: Policy) -> (Protocol<Fake>, Fake) {
     let f = Rc::new(RefCell::new(Fixture {
         window: json!({"id":"5","pid":14,"processName":"Example","title":"Test","isMinimized":false}),
+        extra_windows: vec![],
         cursor: json!({"x":10,"y":10}),
         sent: vec![],
     }));
@@ -274,4 +280,123 @@ fn accessibility_redacts_passwords_and_waits_for_enabled_controls() {
         json!({"ms":50,"untilText":"private","screenshotAfter":false}),
     );
     assert_eq!(hidden["matched"], false);
+}
+#[test]
+fn windows_list_filters_and_target_metadata() {
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().extra_windows = vec![
+        json!({"id":"9","pid":99,"processName":"Notepad","title":"notes.txt - Notepad","isMinimized":false}),
+        json!({"id":"12","pid":120,"processName":"explorer","title":"Downloads - File Explorer","isMinimized":false}),
+    ];
+
+    let all = data(&mut p, "windows", json!({"action":"list"}));
+    assert_eq!(all["count"], 3);
+    assert!(all["totalCount"].is_null());
+
+    let by_proc = data(
+        &mut p,
+        "windows",
+        json!({"action":"list","processName":"notepad.exe"}),
+    );
+    assert_eq!(by_proc["count"], 1);
+    assert_eq!(by_proc["totalCount"], 3);
+    assert_eq!(by_proc["windows"][0]["id"], "9");
+
+    let by_title = data(
+        &mut p,
+        "windows",
+        json!({"action":"list","title":"downloads"}),
+    );
+    assert_eq!(by_title["count"], 1);
+    assert_eq!(by_title["totalCount"], 3);
+    assert_eq!(by_title["windows"][0]["id"], "12");
+
+    let by_id = data(&mut p, "windows", json!({"action":"list","windowId":"5"}));
+    assert_eq!(by_id["count"], 1);
+    assert_eq!(by_id["windows"][0]["processName"], "Example");
+
+    let none = data(
+        &mut p,
+        "windows",
+        json!({"action":"list","processName":"notepad","title":"Downloads"}),
+    );
+    assert_eq!(none["count"], 0);
+    assert_eq!(none["totalCount"], 3);
+
+    let shot = data(&mut p, "screenshot", json!({"windowTitle":"Downloads"}));
+    assert_eq!(shot["targetWindow"]["id"], "12");
+    assert_eq!(shot["targetWindow"]["processName"], "explorer");
+
+    let missing = call(&mut p, "screenshot", json!({"windowTitle":"NoSuchWindow"}));
+    assert_eq!(missing["isError"], true);
+    let err = missing["content"][0]["text"].as_str().unwrap();
+    assert!(
+        err.contains("NoSuchWindow") && err.contains("action=\"list\""),
+        "{err}"
+    );
+}
+#[test]
+fn background_errors_are_actionable() {
+    let (mut p, f) = setup(Policy::default());
+
+    let no_snap = call(
+        &mut p,
+        "background",
+        json!({"action":"invoke","windowId":"5","ref":"abc-1"}),
+    );
+    assert_eq!(no_snap["isError"], true);
+    assert!(
+        no_snap["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("action=\"inspect\"")
+    );
+
+    let inspected = data(
+        &mut p,
+        "background",
+        json!({"action":"inspect","windowId":"5"}),
+    );
+    let good_ref = inspected["controls"][0]["ref"].clone();
+
+    let unknown = call(
+        &mut p,
+        "background",
+        json!({"action":"invoke","windowId":"5","ref":"wrong-ref"}),
+    );
+    assert_eq!(unknown["isError"], true);
+    assert!(
+        unknown["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Unknown ref")
+    );
+
+    f.borrow_mut().window["title"] = "Changed Title".into();
+    let changed = call(
+        &mut p,
+        "background",
+        json!({"action":"invoke","windowId":"5","ref":good_ref}),
+    );
+    assert_eq!(changed["isError"], true);
+    assert!(
+        changed["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("changed since the last inspection")
+    );
+
+    f.borrow_mut().window["isMinimized"] = true.into();
+    let minimized = call(
+        &mut p,
+        "background",
+        json!({"action":"inspect","windowId":"5"}),
+    );
+    assert_eq!(minimized["isError"], true);
+    assert!(
+        minimized["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("minimized")
+    );
 }

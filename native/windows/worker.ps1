@@ -1343,7 +1343,10 @@ public static class T3ComputerUseNative
 
     private static void SetBackgroundValue(AutomationElement target, IntPtr root, string text)
     {
-        var vp = (ValuePattern)target.GetCurrentPattern(ValuePattern.Pattern);
+        object pattern;
+        if (!target.TryGetCurrentPattern(ValuePattern.Pattern, out pattern) || pattern == null)
+            throw new InvalidOperationException("Control no longer supports 'setValue'. Inspect this window again.");
+        var vp = (ValuePattern)pattern;
         if (vp.Current.IsReadOnly || target.Current.IsPassword)
             throw new InvalidOperationException("Protected or read-only field.");
         // The standard Edit UIA provider calls SetFocus before setting a value.
@@ -1365,98 +1368,180 @@ public static class T3ComputerUseNative
         vp.SetValue(text);
     }
 
+    private static InvalidOperationException TranslateBackgroundException(Exception ex, IntPtr hwnd, int pid, string action)
+    {
+        if (!IsWindow(hwnd))
+            return new InvalidOperationException("Background window closed or no longer exists. List windows and inspect again.");
+        if (IsIconic(hwnd))
+            return new InvalidOperationException("Background window was minimized. Restore it and inspect again.");
+        uint currentPid;
+        GetWindowThreadProcessId(hwnd, out currentPid);
+        if (!IsWindowVisible(hwnd) || (int)currentPid != pid)
+            return new InvalidOperationException("Background window changed or is no longer visible. Inspect again.");
+        if (ex is ElementNotAvailableException)
+            return new InvalidOperationException("Window or control is no longer available (it may have closed or re-rendered). Inspect this window again.");
+        if (ex is ElementNotEnabledException)
+            return new InvalidOperationException("Control is currently disabled and cannot accept '" + action + "'. Inspect this window again.");
+        if (ex is UnauthorizedAccessException)
+            return new InvalidOperationException("Access denied by Windows UI Automation (the target window may be elevated/administrator).");
+        if (ex is TimeoutException)
+            return new InvalidOperationException("Background action '" + action + "' timed out waiting for the window to respond. Inspect before retrying.");
+        var comEx = ex as COMException;
+        if (comEx != null)
+        {
+            uint hr = unchecked((uint)comEx.HResult);
+            switch (hr)
+            {
+                case 0x80040201: // UIA_E_ELEMENTNOTAVAILABLE
+                    return new InvalidOperationException("Window or control is no longer available (it may have closed or re-rendered). Inspect this window again.");
+                case 0x80040200: // UIA_E_ELEMENTNOTENABLED
+                    return new InvalidOperationException("Control is currently disabled and cannot accept '" + action + "'. Inspect this window again.");
+                case 0x80070005: // E_ACCESSDENIED
+                    return new InvalidOperationException("Access denied by Windows UI Automation (the target window may be elevated/administrator).");
+                case 0x80131505: // UIA_E_TIMEOUT
+                case 0x800705B4: // ERROR_TIMEOUT
+                    return new InvalidOperationException("Background action '" + action + "' timed out waiting for the window to respond. Inspect before retrying.");
+                case 0x80040202: // UIA_E_NOCLICKABLEPOINT
+                    return new InvalidOperationException("Control has no actionable point in UI Automation. Inspect this window again.");
+                case 0x80040204: // UIA_E_NOTSUPPORTED
+                    return new InvalidOperationException("Control no longer supports '" + action + "'. Inspect this window again.");
+                case 0x80010108: // RPC_E_DISCONNECTED
+                case 0x800706BA: // RPC_S_SERVER_UNAVAILABLE
+                case 0x80070578: // ERROR_INVALID_WINDOW_HANDLE
+                    return new InvalidOperationException("Window or control is no longer available (the target app disconnected or closed). List windows and inspect again.");
+                default:
+                    return new InvalidOperationException("Background '" + action + "' failed in Windows UI Automation (0x" + hr.ToString("X8") + "): the control or window may have changed, closed, or rejected the action. Inspect this window again.");
+            }
+        }
+        if (ex is InvalidOperationException && !string.IsNullOrEmpty(ex.Message))
+            return (InvalidOperationException)ex;
+        return new InvalidOperationException("Background '" + action + "' failed: " + (string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message) + ". Inspect this window again.");
+    }
+
     public static object Background(string id, int pid, string title, string action, string key, string text)
     {
         var hwnd = ParseHwnd(id);
+        if (!IsWindow(hwnd))
+            throw new InvalidOperationException("Background window closed or no longer exists. List windows and inspect again.");
+        if (IsIconic(hwnd))
+            throw new InvalidOperationException("Background window is minimized. Restore it before using background controls.");
+        if (!IsWindowVisible(hwnd))
+            throw new InvalidOperationException("Background window is not visible. List windows again.");
         var info = BuildWindowInfo(hwnd, GetForegroundWindow());
-        if (info == null || (int)info["pid"] != pid || (string)info["title"] != title ||
-            !IsWindowVisible(hwnd) || IsIconic(hwnd))
-            throw new InvalidOperationException("Background window changed. Inspect again.");
-        var root = AutomationElement.FromHandle(hwnd);
-        var walker = TreeWalker.ControlViewWalker;
-        if (action == "inspect")
+        if (info == null || (int)info["pid"] != pid || (string)info["title"] != title)
+            throw new InvalidOperationException("Background window changed since inspection. Inspect again.");
+        try
         {
-            background.Clear();
-            var controls = new List<Dictionary<string, object>>();
-            var queue = new Queue<AutomationElement>();
-            queue.Enqueue(root);
-            int visited = 0;
-            bool truncated = false;
-            while (queue.Count > 0 && controls.Count < 250)
+            var root = AutomationElement.FromHandle(hwnd);
+            var walker = TreeWalker.ControlViewWalker;
+            if (action == "inspect")
             {
-                var el = queue.Dequeue();
-                visited++;
-                try
+                background.Clear();
+                var controls = new List<Dictionary<string, object>>();
+                var queue = new Queue<AutomationElement>();
+                queue.Enqueue(root);
+                int visited = 0;
+                bool truncated = false;
+                while (queue.Count > 0 && controls.Count < 250)
                 {
-                    if (el.Current.IsPassword) continue;
-                    var child = walker.GetFirstChild(el);
-                    while (child != null)
+                    var el = queue.Dequeue();
+                    visited++;
+                    try
                     {
-                        if (visited + queue.Count >= 2500) { truncated = true; break; }
-                        queue.Enqueue(child);
-                        child = walker.GetNextSibling(child);
+                        if (el.Current.IsPassword) continue;
+                        var child = walker.GetFirstChild(el);
+                        while (child != null)
+                        {
+                            if (visited + queue.Count >= 2500) { truncated = true; break; }
+                            queue.Enqueue(child);
+                            child = walker.GetNextSibling(child);
+                        }
+                        if (!CanUse(el, pid)) continue;
+                        var actions = new List<string>();
+                        object pattern;
+                        string value = null;
+                        if (el.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) actions.Add("invoke");
+                        if (el.TryGetCurrentPattern(TogglePattern.Pattern, out pattern))
+                        {
+                            actions.Add("toggle");
+                            value = ((TogglePattern)pattern).Current.ToggleState.ToString();
+                        }
+                        if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern))
+                        {
+                            actions.Add("select");
+                            value = ((SelectionItemPattern)pattern).Current.IsSelected.ToString();
+                        }
+                        if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
+                        {
+                            var vp = ((ValuePattern)pattern).Current;
+                            if (!vp.IsReadOnly) actions.Add("setValue");
+                            value = vp.Value;
+                        }
+                        if (actions.Count == 0) continue;
+                        string role;
+                        string token = ControlKey(el, out role);
+                        var c = el.Current;
+                        var item = new Dictionary<string, object> {
+                            { "key", token }, { "role", role },
+                            { "name", string.IsNullOrEmpty(c.Name) ? c.AutomationId : c.Name }, { "actions", actions }
+                        };
+                        if (value != null) item["value"] = value.Substring(0, Math.Min(value.Length, 160));
+                        background[token] = el;
+                        controls.Add(item);
                     }
-                    if (!CanUse(el, pid)) continue;
-                    var actions = new List<string>();
-                    object pattern;
-                    string value = null;
-                    if (el.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) actions.Add("invoke");
-                    if (el.TryGetCurrentPattern(TogglePattern.Pattern, out pattern))
-                    {
-                        actions.Add("toggle");
-                        value = ((TogglePattern)pattern).Current.ToggleState.ToString();
-                    }
-                    if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern))
-                    {
-                        actions.Add("select");
-                        value = ((SelectionItemPattern)pattern).Current.IsSelected.ToString();
-                    }
-                    if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
-                    {
-                        var vp = ((ValuePattern)pattern).Current;
-                        if (!vp.IsReadOnly) actions.Add("setValue");
-                        value = vp.Value;
-                    }
-                    if (actions.Count == 0) continue;
-                    string role;
-                    string token = ControlKey(el, out role);
-                    var c = el.Current;
-                    var item = new Dictionary<string, object> {
-                        { "key", token }, { "role", role },
-                        { "name", string.IsNullOrEmpty(c.Name) ? c.AutomationId : c.Name }, { "actions", actions }
-                    };
-                    if (value != null) item["value"] = value.Substring(0, Math.Min(value.Length, 160));
-                    background[token] = el;
-                    controls.Add(item);
+                    catch (ElementNotAvailableException) { }
+                    catch (InvalidOperationException) { }
+                    catch (COMException) { }
                 }
-                catch (ElementNotAvailableException) { }
-                catch (InvalidOperationException) { }
+                return new { controls = controls, truncated = truncated || queue.Count > 0 };
             }
-            return new { controls = controls, truncated = truncated || queue.Count > 0 };
-        }
 
-        AutomationElement target;
-        string targetRole;
-        if (!background.TryGetValue(key, out target) || !CanUse(target, pid) || ControlKey(target, out targetRole) != key)
-            throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
-        var parent = target;
-        for (int i = 0; i < 64 && parent != null && !Automation.Compare(root, parent); i++)
-            parent = walker.GetParent(parent);
-        if (parent == null || !Automation.Compare(root, parent))
-            throw new InvalidOperationException("Control no longer belongs to this window.");
-        switch (action)
-        {
-            case "invoke":
-                if (!PressBackgroundButton(target, hwnd)) ((InvokePattern)target.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
-                break;
-            case "toggle":
-                if (!PressBackgroundButton(target, hwnd)) ((TogglePattern)target.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
-                break;
-            case "select": ((SelectionItemPattern)target.GetCurrentPattern(SelectionItemPattern.Pattern)).Select(); break;
-            case "setValue": SetBackgroundValue(target, hwnd, text); break;
-            default: throw new InvalidOperationException("Unsupported background action.");
+            AutomationElement target;
+            string targetRole;
+            if (!background.TryGetValue(key, out target) || !CanUse(target, pid) || ControlKey(target, out targetRole) != key)
+                throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
+            var parent = target;
+            for (int i = 0; i < 64 && parent != null && !Automation.Compare(root, parent); i++)
+                parent = walker.GetParent(parent);
+            if (parent == null || !Automation.Compare(root, parent))
+                throw new InvalidOperationException("Control no longer belongs to this window. Inspect again.");
+            object pat;
+            switch (action)
+            {
+                case "invoke":
+                    if (!PressBackgroundButton(target, hwnd))
+                    {
+                        if (!target.TryGetCurrentPattern(InvokePattern.Pattern, out pat) || pat == null)
+                            throw new InvalidOperationException("Control no longer supports 'invoke'. Inspect this window again.");
+                        ((InvokePattern)pat).Invoke();
+                    }
+                    break;
+                case "toggle":
+                    if (!PressBackgroundButton(target, hwnd))
+                    {
+                        if (!target.TryGetCurrentPattern(TogglePattern.Pattern, out pat) || pat == null)
+                            throw new InvalidOperationException("Control no longer supports 'toggle'. Inspect this window again.");
+                        ((TogglePattern)pat).Toggle();
+                    }
+                    break;
+                case "select":
+                    if (!target.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pat) || pat == null)
+                        throw new InvalidOperationException("Control no longer supports 'select'. Inspect this window again.");
+                    ((SelectionItemPattern)pat).Select();
+                    break;
+                case "setValue": SetBackgroundValue(target, hwnd, text); break;
+                default: throw new InvalidOperationException("Unsupported background action.");
+            }
+            return new { dispatched = true };
         }
-        return new { dispatched = true };
+        catch (InvalidOperationException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw TranslateBackgroundException(ex, hwnd, pid, action);
+        }
     }
 
     // --- Clipboard ---
