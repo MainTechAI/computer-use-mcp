@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_POLICY, type SafetyPolicyConfig } from "../src/policy.js";
 import { createComputerUseServer } from "../src/server.js";
@@ -339,6 +339,25 @@ describe("Computer Use MCP server", () => {
     expect((await call("101", "invoke", button.ref)).isError).toBe(true);
     expect(driver.events).toHaveLength(2);
     await client.close();
+  });
+
+  it("reports native failures without foreground fallback and rejects expired refs", async () => {
+    const { client, driver } = await setupTestPair();
+    const name = "computer_background";
+    const inspected = await client.callTool({ name, arguments: { windowId: "101", action: "inspect" } });
+    const ref = JSON.parse((inspected.content as Array<{ text: string }>)[0].text).controls[0].ref;
+    const invoke = () => client.callTool({ name, arguments: { windowId: "101", action: "invoke", ref } });
+    const native = vi.spyOn(driver, "background").mockRejectedValueOnce(new Error("Control disappeared"));
+    expect((await invoke()).isError).toBe(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61000);
+    try {
+      expect((await invoke()).isError).toBe(true);
+      expect(native).toHaveBeenCalledTimes(1);
+      expect(driver.events.map(e => e.method)).toEqual(["background"]);
+    } finally {
+      now.mockRestore();
+      await client.close();
+    }
   });
 
   it("validates dry runs without writing field contents or echoing text", async () => {

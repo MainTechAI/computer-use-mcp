@@ -10,7 +10,7 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
   let busy = false;
   server.tool(
     "computer_background",
-    "Inspect a window from computer_windows, then invoke a button, toggle, select, or replace a field's entire value by ref. Uses accessibility only, without moving the pointer or requesting focus. Apps may raise their own windows. Re-inspect to confirm effects. Never use for credentials.",
+    "Inspect a window from computer_windows, then invoke a button, toggle, select, or replace a field's entire value by ref. Targets native controls without moving the pointer or requesting focus. Apps may raise their own windows. Re-inspect to confirm effects. Never use for credentials.",
     {
       windowId: z.string().trim().min(1),
       action: z.enum(["inspect", "invoke", "toggle", "select", "setValue"]),
@@ -23,8 +23,9 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
       if (busy) return error("Another background request is running. Wait for it to finish.");
       busy = true;
       try {
-        if ((action === "setValue") !== (text !== undefined)) return error("Supply text only and always for setValue.");
-        if ((action === "inspect") !== (ref === undefined)) return error("Inspect without ref, then supply a ref for every action.");
+        if (action === "setValue" && text === undefined) return error("setValue requires text.");
+        if (action !== "setValue" && text !== undefined) return error("Only setValue accepts text.");
+        if (action === "inspect" && ref !== undefined) return error("Inspect without a ref.");
         const target = (await driver.listWindows()).find(w => w.id === windowId);
         if (!target || target.isMinimized || target.pid <= 0) return error("No visible, non-minimized window with this ID and a known process.");
         assertTargetWindowAllowed(policy, target);
@@ -43,7 +44,8 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
           return result({ windowId, controls: items, truncated });
         }
 
-        const control = snapshot?.refs.get(ref!);
+        if (!ref) return error("Supply a control ref from a background inspection.");
+        const control = snapshot?.refs.get(ref);
         if (!snapshot || !control || Date.now() >= snapshot.expires ||
             snapshot.window.id !== windowId || snapshot.window.pid !== target.pid ||
             snapshot.window.processName !== target.processName || snapshot.window.title !== target.title) {
