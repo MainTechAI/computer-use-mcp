@@ -34,6 +34,17 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run test:package
+      - if: matrix.node == 22
+        name: Verify the Rust server and the shared MCP contract
+        working-directory: rust
+        shell: bash
+        run: |
+          node scripts/schema.mjs --check
+          cargo fmt --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo test --locked --release
+          cargo build --locked --release
+          node scripts/smoke.mjs
       - if: matrix.os == 'macos-latest' && matrix.node == 22
         run: swiftc -typecheck native/macos/background.swift
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 22
@@ -42,7 +53,8 @@ jobs:
         name: Exercise background controls in an isolated X11 desktop
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-pyatspi gir1.2-gtk-3.0 at-spi2-core openbox xdotool wmctrl xvfb xauth
+          sudo apt-get install -y --no-install-recommends python3-pyatspi gir1.2-gtk-3.0 at-spi2-core openbox xdotool wmctrl xvfb xauth scrot
+          xvfb-run -a bash -ec 'openbox & node rust/scripts/smoke.mjs --desktop'
           PATH="/usr/bin:$PATH" dbus-run-session -- xvfb-run -a bash -ec 'openbox & python3 test/background-linux.py'
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         run: npm audit --audit-level=high

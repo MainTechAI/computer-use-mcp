@@ -8,6 +8,8 @@ A **local native Computer Use MCP server** for [T3 Code](https://github.com/ping
 
 Works out of the box on **Windows 10/11**, **macOS**, and **Linux** (X11/Wayland).
 
+An optional [Rust server](rust/README.md) exposes the same 11 tools and implements Windows screenshots, zoom, status, and window queries directly in Rust. The npm package continues to run the TypeScript server.
+
 ---
 
 ## Why This Exists
