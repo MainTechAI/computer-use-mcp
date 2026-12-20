@@ -9,6 +9,8 @@ struct Fixture {
     window: V,
     extra_windows: Vec<V>,
     cursor: V,
+    cursor_over_target: Option<bool>,
+    controls: Option<V>,
     sent: Vec<(String, V)>,
 }
 type Fake = Rc<RefCell<Fixture>>;
@@ -26,15 +28,20 @@ impl Driver for Fake {
                 json!({"windows": windows})
             }
             "screenshot" => {
+                f.sent.push((method.into(), p.clone()));
                 let mut m = json!({"originX":-1600,"originY":0,"imageWidth":800,"imageHeight":450,"scaleX":2,"scaleY":2});
-                if let Some(r) = p.get("region") {
+                if let Some(r) = p.get("region").filter(|v| v.is_object()) {
                     m = json!({"originX":r["x"],"originY":r["y"],"imageWidth":r["width"],"imageHeight":r["height"],"scaleX":1,"scaleY":1});
                 }
-                json!({"base64":"YWJj","mimeType":"image/png","mapping":m,"cursor":f.cursor})
+                let mut shot = json!({"base64":"YWJj","mimeType":"image/png","mapping":m,"cursor":f.cursor});
+                if let Some(over) = f.cursor_over_target {
+                    shot["cursorOverTarget"] = over.into();
+                }
+                shot
             }
-            "background" if p["action"] == "inspect" => {
+            "background" if p["action"] == "inspect" => f.controls.clone().unwrap_or_else(|| {
                 json!({"controls":[{"key":"native-secret","role":"Button","name":"Apply","actions":["invoke"]}]})
-            }
+            }),
             "getUiTree" => json!({"elements":[
                 {"role":"Edit","isPassword":true,"isEnabled":true,"name":"private","value":"private"},
                 {"role":"Button","isEnabled":true,"name":"Apply","center":{"x":-1500,"y":80}}
@@ -53,9 +60,11 @@ impl Driver for Fake {
 }
 fn setup(policy: Policy) -> (Protocol<Fake>, Fake) {
     let f = Rc::new(RefCell::new(Fixture {
-        window: json!({"id":"5","pid":14,"processName":"Example","title":"Test","isMinimized":false}),
+        window: json!({"id":"5","pid":14,"processName":"Example","title":"Test","isMinimized":false,"bounds":{"x":-1600,"y":0,"width":800,"height":450}}),
         extra_windows: vec![],
         cursor: json!({"x":10,"y":10}),
+        cursor_over_target: None,
+        controls: None,
         sent: vec![],
     }));
     (Protocol::new(f.clone(), policy).unwrap(), f)
@@ -159,6 +168,7 @@ fn mapping_and_zoom_replace_last_capture() {
     let (mut p, f) = setup(Policy::default());
     let shot = call(&mut p, "screenshot", json!({"includeWindows":true}));
     assert_eq!(shot["content"][1]["data"], "YWJj");
+    f.borrow_mut().sent.clear();
     data(&mut p, "mouse", json!({"action":"move","x":800,"y":450}));
     let pt = f.borrow().sent[0].1.clone();
     assert_eq!(pt["x"], -2);
@@ -170,14 +180,15 @@ fn mapping_and_zoom_replace_last_capture() {
     assert_eq!(z["capture"]["imageWidth"], 100);
     let status = data(&mut p, "status", json!({}));
     assert_eq!(status["lastCapture"]["originY"], 40);
+    f.borrow_mut().sent.clear();
     data(
         &mut p,
         "mouse",
         json!({"action":"drag","fromX":0,"fromY":0,"toX":10,"toY":20}),
     );
     let f = f.borrow();
-    assert_eq!(f.sent[1].1["fromX"], -1500);
-    assert_eq!(f.sent[1].1["toY"], 60);
+    assert_eq!(f.sent[0].1["fromX"], -1500);
+    assert_eq!(f.sent[0].1["toY"], 60);
 }
 #[test]
 fn aliases_and_scroll() {
@@ -398,5 +409,75 @@ fn background_errors_are_actionable() {
             .as_str()
             .unwrap()
             .contains("minimized")
+    );
+}
+#[test]
+fn zoom_tracks_window_capture_and_cursor_over_target() {
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().cursor = json!({"x":-1500,"y":100});
+    f.borrow_mut().cursor_over_target = Some(false);
+
+    let shot = data(&mut p, "screenshot", json!({"windowId":"5"}));
+    assert_eq!(shot["targetWindow"]["id"], "5");
+    assert_eq!(shot["cursor"]["overTarget"], false);
+    assert!(shot["cursor"]["image"].is_null());
+
+    f.borrow_mut().sent.clear();
+    let zoomed = data(&mut p, "zoom", json!({"x1":10,"y1":20,"x2":60,"y2":80}));
+    assert_eq!(zoomed["targetWindow"]["id"], "5");
+    assert_eq!(f.borrow().sent[0].1["windowId"], "5");
+    assert!(f.borrow().sent[0].1["region"].is_object());
+
+    f.borrow_mut().sent.clear();
+    let screen_zoom = data(
+        &mut p,
+        "zoom",
+        json!({"x1":0,"y1":0,"x2":100,"y2":100,"coordSpace":"screen"}),
+    );
+    assert!(screen_zoom["targetWindow"].is_null());
+    assert!(f.borrow().sent[0].1["windowId"].is_null());
+}
+#[test]
+fn background_inspect_filters_and_caps() {
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().controls = Some(json!({"controls":[
+        {"key":"k1","role":"Button","name":"Save","actions":["invoke"]},
+        {"key":"k2","role":"Edit","name":"Address Bar","value":"C:\\docs","actions":["setValue"]},
+        {"key":"k3","role":"Edit","name":"Search","value":"","actions":["setValue"]},
+        {"key":"k4","role":"ListItem","name":"notes.pdf","actions":["invoke","select"]}
+    ]}));
+
+    let edits = data(
+        &mut p,
+        "background",
+        json!({"action":"inspect","windowId":"5","roles":["edit"]}),
+    );
+    assert_eq!(edits["controls"].as_array().unwrap().len(), 2);
+    assert_eq!(edits["totalControls"], 4);
+    assert_eq!(edits["truncated"], false);
+
+    let by_query = data(
+        &mut p,
+        "background",
+        json!({"action":"inspect","windowId":"5","query":"docs"}),
+    );
+    assert_eq!(by_query["controls"].as_array().unwrap().len(), 1);
+    assert_eq!(by_query["controls"][0]["name"], "Address Bar");
+    assert_eq!(by_query["totalControls"], 4);
+
+    let capped = data(
+        &mut p,
+        "background",
+        json!({"action":"inspect","windowId":"5","roles":["Edit"],"maxControls":1}),
+    );
+    assert_eq!(capped["controls"].as_array().unwrap().len(), 1);
+    assert_eq!(capped["totalControls"], 4);
+    assert_eq!(capped["matchedControls"], 2);
+    assert_eq!(capped["truncated"], true);
+
+    denied(
+        &mut p,
+        "background",
+        json!({"action":"invoke","windowId":"5","ref":"abc","query":"Save"}),
     );
 }

@@ -15,6 +15,12 @@ impl<D: Driver> Session<D> {
             (op == "setValue") == a["text"].is_string(),
             "Only setValue requires and accepts text"
         );
+        let has_inspect_filters =
+            !a["query"].is_null() || !a["roles"].is_null() || !a["maxControls"].is_null();
+        ensure!(
+            op == "inspect" || !has_inspect_filters,
+            "Only inspect accepts query, roles, or maxControls"
+        );
         if let Some(text) = a["text"].as_str() {
             ensure!(
                 !text.contains('\0') && text.encode_utf16().count() <= 16000,
@@ -40,14 +46,43 @@ impl<D: Driver> Session<D> {
             self.snapshot = None;
             let response = self.driver.call("background", &p)?;
             let prefix = getrandom::u64().map_err(|_| anyhow::anyhow!("No system randomness"))?;
-            let mut refs = HashMap::new();
-            let mut items = vec![];
-            for (i, c) in response["controls"]
-                .as_array()
+            let query = non_empty(&a["query"]).map(str::to_lowercase);
+            let roles: Option<Vec<String>> = a["roles"].as_array().and_then(|arr| {
+                let list: Vec<String> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::trim))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_lowercase)
+                    .collect();
+                (!list.is_empty()).then_some(list)
+            });
+            let max_controls = a["maxControls"].as_u64().unwrap_or(250) as usize;
+            let raw_controls = response["controls"].as_array();
+            let total_controls = raw_controls.map(Vec::len).unwrap_or_default();
+            let filtered = query.is_some() || roles.is_some();
+            let matched: Vec<&V> = raw_controls
                 .into_iter()
                 .flatten()
-                .enumerate()
-            {
+                .filter(|c| {
+                    let role_ok = roles.as_ref().is_none_or(|wanted| {
+                        let role = c["role"].as_str().unwrap_or_default().to_lowercase();
+                        wanted.iter().any(|r| r == &role)
+                    });
+                    let query_ok = query.as_ref().is_none_or(|q| {
+                        ["name", "role", "value"].iter().any(|k| {
+                            c[*k]
+                                .as_str()
+                                .is_some_and(|s| s.to_lowercase().contains(q.as_str()))
+                        })
+                    });
+                    role_ok && query_ok
+                })
+                .collect();
+            let matched_count = matched.len();
+            let capped = matched_count > max_controls;
+            let mut refs = HashMap::new();
+            let mut items = vec![];
+            for (i, c) in matched.into_iter().take(max_controls).enumerate() {
                 let id = format!("{prefix:016x}-{}", i + 1);
                 let mut public =
                     json!({"ref":id,"name":c["name"],"role":c["role"],"actions":c["actions"]});
@@ -57,7 +92,17 @@ impl<D: Driver> Session<D> {
                 items.push(public);
                 refs.insert(id, c.clone());
             }
-            let out = json!({"windowId":target["id"],"controls":items,"truncated":response["truncated"]==true});
+            let mut out = json!({
+                "windowId": target["id"],
+                "controls": items,
+                "truncated": response["truncated"] == true || capped
+            });
+            if filtered || capped {
+                out["totalControls"] = total_controls.into();
+            }
+            if capped {
+                out["matchedControls"] = matched_count.into();
+            }
             self.snapshot = Some(Snapshot {
                 target,
                 refs,

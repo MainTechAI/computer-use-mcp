@@ -16,8 +16,11 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
       action: z.enum(["inspect", "invoke", "toggle", "select", "setValue"]),
       ref: z.string().min(1).optional().describe("Control ref from the last background inspection, valid for 60 seconds."),
       text: z.string().max(16000).refine(s => !s.includes("\0")).optional().describe("Only for setValue. Empty string clears the field."),
+      query: z.string().optional().describe('Only for action="inspect". Case-insensitive substring filter matching control name, role, or value.'),
+      roles: z.array(z.string()).optional().describe('Only for action="inspect". Filter controls by role (case-insensitive, e.g. ["Button", "Edit", "CheckBox"]).'),
+      maxControls: z.number().int().min(1).max(250).optional().describe('Only for action="inspect". Maximum matching controls to return (default: 250).'),
     },
-    async ({ windowId, action, ref, text }) => {
+    async ({ windowId, action, ref, text, query, roles, maxControls }) => {
       const error = (message: string) => ({ isError: true, content: [{ type: "text" as const, text: message }] });
       const result = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
       if (busy) return error("Another background request is running. Wait for it to finish.");
@@ -25,6 +28,9 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
       try {
         if (action === "setValue" && text === undefined) return error("setValue requires text.");
         if (action !== "setValue" && text !== undefined) return error("Only setValue accepts text.");
+        if (action !== "inspect" && (query !== undefined || roles !== undefined || maxControls !== undefined)) {
+          return error("Only inspect accepts query, roles, or maxControls.");
+        }
         if (action === "inspect" && ref !== undefined) return error("Inspect without a ref.");
         const target = (await driver.listWindows()).find(w => w.id === windowId);
         if (!target || target.isMinimized || target.pid <= 0) return error("No visible, non-minimized window with this ID and a known process.");
@@ -32,16 +38,39 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
         if (action === "inspect") {
           snapshot = undefined;
           const { controls = [], truncated = false } = await driver.background({ window: target, action });
+          const q = query?.trim().toLowerCase() || undefined;
+          const wantedRoles = roles
+            ?.map(r => r.trim().toLowerCase())
+            .filter(Boolean);
+          const roleSet = wantedRoles && wantedRoles.length > 0 ? new Set(wantedRoles) : undefined;
+          const limit = maxControls ?? 250;
+          const filtered = Boolean(q || roleSet);
+          const matched = controls.filter(control => {
+            const roleOk = !roleSet || roleSet.has(control.role.toLowerCase());
+            const queryOk = !q ||
+              control.name.toLowerCase().includes(q) ||
+              control.role.toLowerCase().includes(q) ||
+              (control.value !== undefined && control.value.toLowerCase().includes(q));
+            return roleOk && queryOk;
+          });
+          const capped = matched.length > limit;
           const refs = new Map<string, BackgroundControl>();
           const prefix = randomUUID().slice(0, 8);
-          const items = controls.map((control, index) => {
+          const items = matched.slice(0, limit).map((control, index) => {
             const id = prefix + "-" + (index + 1);
             refs.set(id, control);
             const { name, role, actions, value } = control;
             return { ref: id, name, role, actions, value };
           });
           snapshot = { window: { ...target }, expires: Date.now() + 60000, refs };
-          return result({ windowId, controls: items, truncated });
+          const payload: Record<string, unknown> = {
+            windowId,
+            controls: items,
+            truncated: truncated || capped,
+          };
+          if (filtered || capped) payload.totalControls = controls.length;
+          if (capped) payload.matchedControls = matched.length;
+          return result(payload);
         }
 
         if (!ref) return error("Supply a control ref from a background inspection.");

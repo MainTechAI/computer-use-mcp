@@ -1341,21 +1341,49 @@ public static class T3ComputerUseNative
         return true;
     }
 
+    private static bool IsItemContainerType(ControlType type)
+    {
+        return type == ControlType.ListItem || type == ControlType.TreeItem || type == ControlType.DataItem;
+    }
+
+    private static bool AllowsBackgroundSetValue(ControlType type, bool insideItem)
+    {
+        if (insideItem || type == null) return false;
+        if (IsItemContainerType(type) || type == ControlType.ScrollBar) return false;
+        return true;
+    }
+
+    private static bool HasItemContainerAncestor(AutomationElement target, IntPtr root, TreeWalker walker)
+    {
+        var rootEl = AutomationElement.FromHandle(root);
+        var cur = target;
+        for (int i = 0; i < 32 && cur != null; i++)
+        {
+            if (IsItemContainerType(cur.Current.ControlType)) return true;
+            if (Automation.Compare(rootEl, cur)) break;
+            cur = walker.GetParent(cur);
+        }
+        return false;
+    }
+
     private static void SetBackgroundValue(AutomationElement target, IntPtr root, string text)
     {
+        var c = target.Current;
+        if (!AllowsBackgroundSetValue(c.ControlType, false) || HasItemContainerAncestor(target, root, TreeWalker.ControlViewWalker))
+            throw new InvalidOperationException("Refusing setValue on list, tree, data item, or scrollbar controls to avoid unintended inline edits or file renames.");
         object pattern;
         if (!target.TryGetCurrentPattern(ValuePattern.Pattern, out pattern) || pattern == null)
             throw new InvalidOperationException("Control no longer supports 'setValue'. Inspect this window again.");
         var vp = (ValuePattern)pattern;
-        if (vp.Current.IsReadOnly || target.Current.IsPassword)
+        if (vp.Current.IsReadOnly || c.IsPassword)
             throw new InvalidOperationException("Protected or read-only field.");
         // The standard Edit UIA provider calls SetFocus before setting a value.
         // WM_SETTEXT updates just that specific Edit child without activating it.
-        var child = new IntPtr(target.Current.NativeWindowHandle);
+        var child = new IntPtr(c.NativeWindowHandle);
         var name = new StringBuilder(256);
         GetClassNameW(child, name, name.Capacity);
         var cls = name.ToString().ToLowerInvariant();
-        if (target.Current.ControlType == ControlType.Edit && IsChild(root, child) &&
+        if (c.ControlType == ControlType.Edit && IsChild(root, child) &&
             (cls == "edit" || cls.StartsWith("windowsforms10.edit.") || cls.StartsWith("richedit")))
         {
             IntPtr result;
@@ -1438,22 +1466,26 @@ public static class T3ComputerUseNative
             {
                 background.Clear();
                 var controls = new List<Dictionary<string, object>>();
-                var queue = new Queue<AutomationElement>();
-                queue.Enqueue(root);
+                var queue = new Queue<Tuple<AutomationElement, bool>>();
+                queue.Enqueue(Tuple.Create(root, false));
                 int visited = 0;
                 bool truncated = false;
                 while (queue.Count > 0 && controls.Count < 250)
                 {
-                    var el = queue.Dequeue();
+                    var node = queue.Dequeue();
+                    var el = node.Item1;
+                    bool insideItem = node.Item2;
                     visited++;
                     try
                     {
-                        if (el.Current.IsPassword) continue;
+                        var cur = el.Current;
+                        if (cur.IsPassword) continue;
+                        bool childInsideItem = insideItem || IsItemContainerType(cur.ControlType);
                         var child = walker.GetFirstChild(el);
                         while (child != null)
                         {
                             if (visited + queue.Count >= 2500) { truncated = true; break; }
-                            queue.Enqueue(child);
+                            queue.Enqueue(Tuple.Create(child, childInsideItem));
                             child = walker.GetNextSibling(child);
                         }
                         if (!CanUse(el, pid)) continue;
@@ -1474,16 +1506,16 @@ public static class T3ComputerUseNative
                         if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
                         {
                             var vp = ((ValuePattern)pattern).Current;
-                            if (!vp.IsReadOnly) actions.Add("setValue");
+                            if (!vp.IsReadOnly && AllowsBackgroundSetValue(cur.ControlType, insideItem))
+                                actions.Add("setValue");
                             value = vp.Value;
                         }
                         if (actions.Count == 0) continue;
                         string role;
                         string token = ControlKey(el, out role);
-                        var c = el.Current;
                         var item = new Dictionary<string, object> {
                             { "key", token }, { "role", role },
-                            { "name", string.IsNullOrEmpty(c.Name) ? c.AutomationId : c.Name }, { "actions", actions }
+                            { "name", string.IsNullOrEmpty(cur.Name) ? cur.AutomationId : cur.Name }, { "actions", actions }
                         };
                         if (value != null) item["value"] = value.Substring(0, Math.Min(value.Length, 160));
                         background[token] = el;

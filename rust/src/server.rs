@@ -11,6 +11,7 @@ pub struct Session<D> {
     driver: D,
     policy: Policy,
     capture: V,
+    capture_window: Option<V>,
     snapshot: Option<background::Snapshot>,
 }
 
@@ -71,6 +72,7 @@ impl<D: Driver> Session<D> {
             driver,
             policy,
             capture: V::Null,
+            capture_window: None,
             snapshot: None,
         }
     }
@@ -146,7 +148,9 @@ impl<D: Driver> Session<D> {
                     "Cannot capture minimized window '{}'. Restore it first.",
                     w["title"].as_str().unwrap_or("")
                 );
-                p["region"] = w["bounds"].clone();
+                if p["region"].is_null() && w["bounds"].is_object() {
+                    p["region"] = w["bounds"].clone();
+                }
             }
             target_window = Some(w);
         }
@@ -156,13 +160,24 @@ impl<D: Driver> Session<D> {
         }
         let mut shot = self.driver.call("screenshot", &p)?;
         let c = &shot["mapping"];
+        let cursor_over_target = shot["cursorOverTarget"].as_bool().unwrap_or(true);
+        let cursor_image = if cursor_over_target {
+            geometry::image_point(&shot["cursor"], c)
+        } else {
+            None
+        };
+        let mut cursor_meta = json!({"screen":shot["cursor"],"image":cursor_image});
+        if target_window.is_some() {
+            cursor_meta["overTarget"] = cursor_over_target.into();
+        }
         let mut meta = defaults(
             &extra,
             json!({"capture":c,
-            "cursor":{"screen":shot["cursor"],"image":geometry::image_point(&shot["cursor"],c)},
+            "cursor":cursor_meta,
             "activeWindow":shot["activeWindow"],
             "coordinateHint":"Use image coordinates by default, or coordSpace=screen for physical pixels."}),
         );
+        self.capture_window = target_window.clone();
         if let Some(w) = target_window {
             meta["targetWindow"] = w;
         }
@@ -258,10 +273,13 @@ impl<D: Driver> Session<D> {
             "computer_zoom" => {
                 let bounds = self.read("getStatus")?;
                 let region = geometry::zoom(a, &self.capture, &bounds["virtualBounds"])?;
-                return self.screenshot(
-                    &defaults(a, json!({"region":region,"format":"png","maxWidth":1600})),
-                    json!({}),
-                );
+                let mut p = defaults(a, json!({"region":region,"format":"png","maxWidth":1600}));
+                if a["coordSpace"] != "screen"
+                    && let Some(w) = &self.capture_window
+                {
+                    p["windowId"] = w["id"].clone();
+                }
+                return self.screenshot(&p, json!({}));
             }
             "computer_windows" => self.windows(a)?,
             "computer_background" => self.background(a)?,
