@@ -1,0 +1,133 @@
+use crate::{
+    driver::Driver,
+    policy::Policy,
+    server::{Session, message},
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value as V, json};
+use std::io::{self, BufRead, Read, Write};
+
+pub struct Protocol<D> {
+    session: Session<D>,
+    tools: V,
+    validators: Vec<jsonschema::Validator>,
+}
+fn error(id: &V, code: i32, message: &str) -> V {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+
+impl<D: Driver> Protocol<D> {
+    pub fn new(driver: D, policy: Policy) -> Result<Self> {
+        let mut tools: V = serde_json::from_str(include_str!("../tools.json"))?;
+        let mut validators = vec![];
+        for tool in tools.as_array_mut().unwrap() {
+            if tool["name"] == "computer_batch" {
+                tool["inputSchema"]["properties"]["steps"]["maxItems"] = policy.max_steps.into();
+                tool["description"] = tool["description"]
+                    .as_str()
+                    .unwrap()
+                    .replace("up to 20", &format!("up to {}", policy.max_steps))
+                    .into();
+            }
+            // Validate exactly the fields forwarded to native workers. Reject
+            // unknown fields, including those nested inside a batch variant.
+            let mut schema = tool["inputSchema"].clone();
+            schema["additionalProperties"] = false.into();
+            if let Some(variants) = schema
+                .pointer_mut("/properties/steps/items/oneOf")
+                .and_then(V::as_array_mut)
+            {
+                for v in variants {
+                    v["additionalProperties"] = false.into();
+                }
+            }
+            validators
+                .push(jsonschema::validator_for(&schema).map_err(|e| anyhow::anyhow!("{e}"))?);
+        }
+        Ok(Self {
+            tools,
+            validators,
+            session: Session::new(driver, policy),
+        })
+    }
+
+    fn call(&mut self, params: &V) -> Result<V> {
+        let name = params["name"].as_str().context("Expected tool name")?;
+        let i = self
+            .tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|t| t["name"] == name)
+            .context("Unknown tool")?;
+        let empty = json!({});
+        let args = params.get("arguments").unwrap_or(&empty);
+        // Never echo a validator error verbatim, as it can contain typed text.
+        if let Err(e) = self.validators[i].validate(args) {
+            anyhow::bail!(
+                "Invalid {name} arguments at /arguments{}",
+                e.instance_path()
+            );
+        }
+        self.session.call(name, args)
+    }
+
+    pub fn handle(&mut self, req: V) -> Option<V> {
+        let id = &req["id"];
+        if req["jsonrpc"] != "2.0" || !req["method"].is_string() {
+            return Some(error(id, -32600, "Invalid request"));
+        }
+        req.get("id")?; // Notifications have no reply.
+        let params = &req["params"];
+        let result = match req["method"].as_str()? {
+            "initialize" => {
+                let version = params["protocolVersion"]
+                    .as_str()
+                    .filter(|v| matches!(*v, "2024-11-05" | "2025-03-26" | "2025-06-18"))
+                    .unwrap_or("2025-11-25");
+                json!({"protocolVersion":version,"capabilities":{"tools":{}},
+                    "serverInfo":{"name":"desktop-control","version":env!("CARGO_PKG_VERSION")}})
+            }
+            "ping" => json!({}),
+            "tools/list" => json!({"tools":self.tools}),
+            "tools/call" => self.call(params).unwrap_or_else(|e| {
+                let mut m = message(format!("Error: {e}"));
+                m["isError"] = true.into();
+                m
+            }),
+            _ => return Some(error(id, -32601, "Method not found")),
+        };
+        let mut response = json!({"jsonrpc":"2.0","id":id});
+        response["result"] = result;
+        Some(response)
+    }
+}
+
+pub fn serve(driver: impl Driver) -> Result<()> {
+    let mut protocol = Protocol::new(driver, Policy::load())?;
+    let mut input = io::stdin().lock();
+    let mut output = io::BufWriter::new(io::stdout().lock());
+    let mut line = Vec::new();
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    loop {
+        line.clear();
+        let n = input
+            .by_ref()
+            .take(LIMIT + 1)
+            .read_until(b'\n', &mut line)?;
+        if n == 0 {
+            break;
+        }
+        ensure!(n as u64 <= LIMIT, "MCP request exceeds 8 MiB");
+        let reply = match serde_json::from_slice(&line) {
+            Ok(req) => protocol.handle(req),
+            Err(_) => Some(error(&V::Null, -32700, "Parse error")),
+        };
+        if let Some(value) = reply {
+            serde_json::to_writer(&mut output, &value)?;
+            output.write_all(b"\n")?;
+            output.flush()?;
+        }
+    }
+    Ok(())
+}
