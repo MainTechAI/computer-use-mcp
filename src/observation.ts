@@ -1,0 +1,95 @@
+import { assertTargetWindowAllowed, type SafetyPolicyConfig } from "./policy.js";
+import type { DesktopDriver, WindowInfo } from "./types.js";
+
+export function recovery(message: string) {
+  const cases: [RegExp, string, string][] = [
+    [/failsafe|safety policy|allowed_apps/i, "policy_denied", "Stop and check the safety policy."],
+    [/occluded/i, "window_occluded", "Inspect this window using computer_background."],
+    [/captured window|focus changed/i, "stale_capture", "Take a fresh computer_screenshot."],
+    [/minimized/i, "window_minimized", "Restore the window with permission before continuing."],
+    [/no visible window|window changed|no focused window/i, "window_unavailable", "Use computer_windows list to choose a current window ID."],
+    [/background ref|background inspection|stale/i, "stale_ref", "Run computer_background inspect on this window again."],
+    [/^only |^invalid |requires |^supply |^inspect without/i, "invalid_arguments", "Check the tool schema and required fields."],
+  ];
+  const match = cases.find(([pattern]) => pattern.test(message));
+  return match ? { code: match[1], hint: match[2] }
+    : { code: "operation_failed", hint: "Inspect the current state before retrying any action." };
+}
+
+function sameWindow(a: WindowInfo, b: WindowInfo) {
+  return a.id === b.id && a.pid === b.pid && a.processName === b.processName;
+}
+
+export function sameFrame(a: WindowInfo, b: WindowInfo) {
+  return sameWindow(a, b) && !b.isMinimized &&
+    a.bounds.x === b.bounds.x && a.bounds.y === b.bounds.y &&
+    a.bounds.width === b.bounds.width && a.bounds.height === b.bounds.height;
+}
+
+export function checkObservation(window: WindowInfo | null, target: WindowInfo) {
+  if (!window || window.id !== target.id || window.pid !== target.pid) {
+    throw new Error("Window changed during accessibility inspection. List windows again.");
+  }
+}
+
+export async function refreshTarget(driver: DesktopDriver, policy: SafetyPolicyConfig, target: WindowInfo) {
+  const current = (await driver.listWindows()).find(w => sameWindow(w, target));
+  if (!current) throw new Error("Window changed. List windows and capture again.");
+  if (current.isMinimized) throw new Error("Window minimized. Restore it first.");
+  assertTargetWindowAllowed(policy, current);
+  return current;
+}
+
+export async function waitForText(driver: DesktopDriver, policy: SafetyPolicyConfig,
+  query: string, ms: number, pinned?: WindowInfo) {
+  const start = performance.now();
+  const target = pinned ?? await driver.getActiveWindow();
+  if (!target) throw new Error("No focused window.");
+  const needle = query.toLowerCase();
+  while (true) {
+    if (pinned) {
+      await refreshTarget(driver, policy, pinned);
+    } else {
+      const active = await driver.getActiveWindow();
+      if (!active || !sameWindow(active, target)) throw new Error("Focus changed. Take a new screenshot.");
+      assertTargetWindowAllowed(policy, active);
+    }
+    const tree = await driver.getUiTree({ windowId: target.id, query, maxElements: 100 });
+    checkObservation(tree.window, target);
+    const match = tree.elements.find(el => !el.isPassword && !el.isOffscreen && el.isEnabled &&
+      el.name.toLowerCase().includes(needle));
+    const waitedMs = Math.round(performance.now() - start);
+    if (match) return { waitedMs, matched: true, windowId: target.id, role: match.role, screen: match.center };
+    if (waitedMs >= ms) return { waitedMs, matched: false, windowId: target.id };
+    await new Promise(resolve => setTimeout(resolve, Math.min(ms - waitedMs, 200)));
+  }
+}
+
+function difference(lines: string[], other: string[]) {
+  const counts = new Map<string, number>();
+  for (const line of other) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return lines.filter(line => {
+    const n = counts.get(line) ?? 0;
+    if (n) counts.set(line, n - 1);
+    return !n;
+  });
+}
+
+export class TreeHistory {
+  private trees = new Map<string, string[]>();
+
+  render(key: string, lines: string[], truncated: boolean, diff = false) {
+    const previous = this.trees.get(key);
+    this.trees.delete(key);
+    if (!truncated) {
+      this.trees.set(key, lines);
+      if (this.trees.size > 8) this.trees.delete(this.trees.keys().next().value!);
+    }
+    if (!diff) return lines;
+    if (!previous || truncated) return ["Full snapshot (no complete baseline or truncated result)", ...lines];
+    const removed = difference(previous, lines);
+    const added = difference(lines, previous);
+    return [`Changes (+${added.length}, -${removed.length}):`,
+      ...removed.map(l => "- " + l), ...added.map(l => "+ " + l)];
+  }
+}

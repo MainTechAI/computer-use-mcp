@@ -39,22 +39,49 @@ def run(req):
     window, action = req["window"], req["action"]
     queue = deque([(target_window(window), "0")])
     controls, truncated, visited = [], False, 0
-    while queue and len(controls) < 250:
+    query = req.get("query", "").strip().lower()
+    roles = {role.strip().lower() for role in req.get("roles", []) if role.strip()}
+    offset, limit = req.get("offset", 0), req.get("maxControls", 250)
+    total = matched = 0
+    while queue:
         el, path = queue.popleft()
         visited += 1
-        if not el or el.getRole() == at.ROLE_PASSWORD_TEXT:
+        if not el or el.getRole() == at.ROLE_PASSWORD_TEXT or el.get_process_id() != window["pid"]:
             continue
         state = el.getState()
         if state.contains(at.STATE_DEFUNCT):
             continue
-        for i in range(el.childCount):
+        depth = path.count(".")
+        descend = action != "tree" or depth < req.get("maxDepth", 6)
+        for i in range(el.childCount if descend else 0):
             if visited + len(queue) >= 2500:
                 truncated = True
                 break
             queue.append((el[i], f"{path}.{i}"))
-        if not all(state.contains(s) for s in (at.STATE_ENABLED, at.STATE_SHOWING, at.STATE_VISIBLE)):
+        if action == "tree":
+            offscreen = not (state.contains(at.STATE_SHOWING) and state.contains(at.STATE_VISIBLE))
+            if offscreen and not req.get("includeOffscreen"):
+                continue
+            role, name = el.getRoleName(), el.name or ""
+            if roles and role.lower() not in roles:
+                continue
+            if query and query not in name.lower() and query not in role.lower():
+                continue
+            try:
+                rect = el.queryComponent().getExtents(at.DESKTOP_COORDS)
+            except NotImplementedError:
+                continue
+            if rect.width <= 0 or rect.height <= 0:
+                continue
+            if len(controls) >= req.get("maxElements", 150):
+                truncated = True
+                break
+            controls.append(dict(ref=len(controls)+1, depth=depth, role=role, name=name,
+                                 isEnabled=state.contains(at.STATE_ENABLED), isOffscreen=offscreen,
+                                 bounds=dict(x=rect.x, y=rect.y, width=rect.width, height=rect.height),
+                                 center=dict(x=rect.x + rect.width//2, y=rect.y + rect.height//2)))
             continue
-        if el.get_process_id() != window["pid"]:
+        if not all(state.contains(s) for s in (at.STATE_ENABLED, at.STATE_SHOWING, at.STATE_VISIBLE)):
             continue
         actions = []
         try:
@@ -82,15 +109,25 @@ def run(req):
             if "setValue" in actions:
                 field = el.queryText()
                 item["value"] = field.getText(0, min(160, field.characterCount))
-            controls.append(item)
+            total += 1
+            if roles and role.lower() not in roles:
+                continue
+            if query and not any(query in s.lower() for s in (name, role, item.get("value", ""))):
+                continue
+            matched += 1
+            if offset < matched <= offset + limit:
+                controls.append(item)
         elif key == req["key"] and action in actions:
             ok = editable.setTextContents(req["text"]) if action == "setValue" else iface.doAction(index)
             if not ok:
                 sys.exit("AT-SPI action refused. Inspect before retrying.")
             return {"dispatched": True}
+    if action == "tree":
+        return {"window": window, "elements": controls, "truncated": truncated}
     if action != "inspect":
         sys.exit("Stale or unavailable AT-SPI control. Inspect again.")
-    return {"controls": controls, "truncated": truncated or bool(queue)}
+    return {"controls": controls, "truncated": truncated,
+            "totalControls": total, "matchedControls": matched}
 
 
 try:

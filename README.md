@@ -31,7 +31,7 @@ See [docs/RESEARCH_AND_ARCHITECTURE.md](docs/RESEARCH_AND_ARCHITECTURE.md) and [
 - **Cursor Crosshair Overlay**: Draws a high-contrast crosshair on screenshots (`showCursor: true`) so agents always see exact cursor position.
 - **1:1 High-Res Zoom (`computer_zoom`)**: Crops any `[x1, y1, x2, y2]` box at full native PNG resolution for reading tiny UI text/buttons.
 - **Fast Multi-Step Batches (`computer_batch`)**: Execute up to 20 actions (focus → click → `ctrl+a` → type → Enter → wait → screenshot) in a single MCP round-trip.
-- **Native Accessibility Tree (`computer_ui_tree`)**: Inspects Windows UI Automation controls with both `@screen` and `@img` center coordinates and **automatic password field redaction**.
+- **Native Accessibility Tree (`computer_ui_tree`)**: Reads UI Automation, macOS Accessibility or X11 AT-SPI controls with password protection, window-aware `@img` coordinates and optional diffs.
 - **Built-In Safety Guardrails**:
   - Default blocklist prevents driving password managers (`1password`, `bitwarden`, `keepass`, `dashlane`, `lastpass`, `credentialuibroker`).
   - Optional **emergency failsafe corner** (`COMPUTER_USE_FAILSAFE_CORNER=true`): move your mouse to top-left `(0, 0)` to immediately halt agent input.
@@ -138,7 +138,17 @@ Use `computer_windows` with `action: "list"` to get the exact ID of a visible, n
 {"windowId":"12345","action":"inspect"}
 ```
 
-`setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire after 60 seconds or the next background inspection. Inspect again after changes to verify the result. A successful dispatch only means the native call completed.
+`setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire after 60 seconds or the next inspection of that window, including a new page. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
+
+To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. Pass `nextOffset` back as `offset` with the same filters and page size. Each page rescans the current UI, so results can shift. A page contains up to 250 matches. `scanTruncated: true` means the 2,500-node traversal limit prevented a complete scan. Counts cover only the scanned controls.
+
+To verify an action, include a condition in the same request.
+
+```json
+{"windowId":"12345","action":"invoke","ref":"83ac102f-2","verify":{"untilText":"Saved","timeoutMs":3000}}
+```
+
+`dispatched` confirms the native call completed. `verified` reports whether a visible, enabled accessible name containing the text was observed in that window. Choose a condition that becomes true after the action. An existing match also counts. A timeout sets `timedOut: true`. A failed read returns `verificationError`. In either case inspect the current state before repeating an action. Dry runs skip dispatch and verification.
 
 | Platform | Requirements |
 | --- | --- |
@@ -162,7 +172,7 @@ The tool checks the target app against your allowlist and blocklist and honors d
 | `computer_ui_tree` | Native UI Automation / accessibility tree with `@screen` & `@img` click centers and redacted password fields |
 | `computer_background` | Inspect and operate a window's accessible controls without global mouse or keyboard input |
 | `computer_clipboard` | `get` / `set` system clipboard plain text |
-| `computer_wait` | Sleep 50–10000ms with optional closing screenshot |
+| `computer_wait` | Wait 50–10000ms or until a named control appears in the target window |
 
 ---
 
@@ -201,4 +211,10 @@ MIT
 
 Run `node dist/index.js --probe` from the built project. It starts a fresh client, negotiates stdio, lists tools and requests native status without printing window titles. If this succeeds but an agent lacks tools, check that its provider has `desktop-control` enabled and reconnect the session. A local probe cannot inspect an existing provider session.
 
-For a transition, try `computer_wait({ untilText: "Save", ms: 3000, screenshotAfter: false })`. It checks accessible names within the original foreground window and returns a physical `screen` point when matched. On `matched: false`, inspect a fresh screenshot. A native accessibility call may outlast the polling deadline. Focus changes abort the wait.
+For a transition, try `computer_wait({ untilText: "Save", ms: 3000, screenshotAfter: false })`. The wait uses an explicit `windowId`, then the last window capture, otherwise the foreground window. Only foreground polling aborts on a focus change. A closing screenshot refreshes the full target window so a following zoom stays on that window. Set `screenshotAfter: false` to preserve the exact previous mapping. A native accessibility read can outlast the polling deadline.
+
+Window image coordinates are valid only for the captured window and bounds. If the point is covered, use `computer_background` with an exact ID. Image-based mouse actions and batch steps check the target at dispatch, including both drag endpoints. Explicit `coordSpace: "screen"` uses the physical desktop. Overlapping X11 windows are treated as ambiguous. The desktop can still change after a check.
+
+For repeated observations use `computer_ui_tree({ windowId: "12345", diff: true })`. The first call returns a full tree. Subsequent calls show added and removed lines, with changes represented as a removal and an addition. The session keeps eight complete snapshots keyed by window, filters and coordinate mapping. Truncated results reset the baseline. Accessible names and roles depend on the platform and app. macOS and X11 require the same dependencies as background control.
+
+On tool errors, read `structuredContent.error.code` and `hint` alongside the text. For example, `stale_ref` calls for another inspection, `stale_capture` for a new screenshot and `window_occluded` for background controls. Respect `policy_denied` and never automatically replay an action after a failure.

@@ -354,6 +354,13 @@ export class LinuxDesktopDriver implements DesktopDriver {
     }
   }
 
+  async windowAtPoint(point: Point) {
+    // wmctrl does not promise stacking order. Reject ambiguous overlaps.
+    const hits = (await this.listWindows()).filter(({ bounds: b }) =>
+      point.x >= b.x && point.x < b.x + b.width && point.y >= b.y && point.y < b.y + b.height);
+    return { id: hits.length === 1 && hits[0].isFocused ? hits[0].id : null };
+  }
+
   async listWindows(): Promise<WindowInfo[]> {
     if (!(await hasBinary("wmctrl"))) return [];
     const { stdout } = await execFileAsync("wmctrl", ["-lpG"]);
@@ -386,11 +393,14 @@ export class LinuxDesktopDriver implements DesktopDriver {
     try {
       const { stdout: idOut } = await execFileAsync("xdotool", ["getactivewindow"]);
       const id = idOut.trim();
+      const owner = await execFileAsync("xdotool", ["getwindowpid", id]).catch(() => undefined);
+      const pid = Number(owner?.stdout.trim() || 0);
+      const exe = pid ? await fs.readlink("/proc/" + pid + "/exe").catch(() => "") : "";
       const { stdout: titleOut } = await execFileAsync("xdotool", ["getwindowname", id]);
       return {
         id,
-        pid: 0,
-        processName: "",
+        pid,
+        processName: path.basename(exe),
         title: titleOut.trim(),
         bounds: { x: 0, y: 0, width: 0, height: 0 },
         isMinimized: false,
@@ -439,12 +449,15 @@ export class LinuxDesktopDriver implements DesktopDriver {
     return { pid: child.pid ?? null, target: options.target };
   }
 
-  async getUiTree(_options?: UiTreeOptions): Promise<UiTreeResult> {
-    return {
-      window: await this.getActiveWindow(),
-      elements: [],
-      truncated: false,
-    };
+  async getUiTree(options: UiTreeOptions = {}): Promise<UiTreeResult> {
+    if (process.env.WAYLAND_DISPLAY) throw new Error("AT-SPI inspection requires an X11 session.");
+    const window = (await this.listWindows()).find(w => options.windowId
+      ? Number(w.id) === Number(options.windowId) : w.isFocused);
+    if (!window?.processName) throw new Error("No visible window with a verified X11 process.");
+    const tree = await backgroundHelper("linux", { ...options, action: "tree", window });
+    // xdotool uses decimal IDs while wmctrl lists the same XIDs in hex.
+    if (tree.window && options.windowId) tree.window.id = options.windowId;
+    return tree;
   }
 
   async background(request: BackgroundRequest) {

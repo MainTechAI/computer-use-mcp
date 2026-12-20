@@ -266,6 +266,10 @@ export class WindowsDesktopDriver implements DesktopDriver {
     return this.call<Point>("getCursorPosition");
   }
 
+  windowAtPoint(point: Point) {
+    return this.call<{ id: string }>("windowAtPoint", { ...point });
+  }
+
   async screenshot(options: ScreenshotOptions = {}): Promise<ScreenshotResult> {
     return this.call<ScreenshotResult>("screenshot", { ...options }, 30_000);
   }

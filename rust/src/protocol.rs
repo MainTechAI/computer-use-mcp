@@ -16,6 +16,57 @@ fn error(id: &V, code: i32, message: &str) -> V {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
+pub(crate) fn recovery(message: &str) -> V {
+    let lower = message.to_lowercase();
+    let (code, hint) = if lower.starts_with("invalid ")
+        || lower.starts_with("only ")
+        || lower.starts_with("missing ")
+    {
+        (
+            "invalid_arguments",
+            "Check the tool schema and required fields.",
+        )
+    } else if lower.contains("failsafe")
+        || lower.contains("app policy")
+        || lower.contains("allowed_apps")
+    {
+        ("policy_denied", "Stop and check the safety policy.")
+    } else if lower.contains("occluded") {
+        (
+            "window_occluded",
+            "Inspect this window using computer_background.",
+        )
+    } else if lower.contains("captured window") || lower.contains("focus changed") {
+        ("stale_capture", "Take a fresh computer_screenshot.")
+    } else if lower.contains("minimized") {
+        (
+            "window_minimized",
+            "Restore the window with permission before continuing.",
+        )
+    } else if lower.starts_with("no matching window") || lower.starts_with("window changed") {
+        (
+            "window_unavailable",
+            "Use computer_windows list to choose a current window ID.",
+        )
+    } else if lower.contains("ref expired")
+        || lower.contains("unknown ref")
+        || lower.contains("background inspection")
+        || lower.contains("last inspection")
+        || lower.contains("stale")
+    {
+        (
+            "stale_ref",
+            "Run computer_background inspect on this window again.",
+        )
+    } else {
+        (
+            "operation_failed",
+            "Inspect the current state before retrying any action.",
+        )
+    };
+    json!({"code":code,"hint":hint})
+}
+
 impl<D: Driver> Protocol<D> {
     pub fn new(driver: D, policy: Policy) -> Result<Self> {
         let mut tools: V = serde_json::from_str(include_str!("../tools.json"))?;
@@ -93,6 +144,7 @@ impl<D: Driver> Protocol<D> {
             "tools/call" => self.call(params).unwrap_or_else(|e| {
                 let mut m = message(format!("Error: {e}"));
                 m["isError"] = true.into();
+                m["structuredContent"] = json!({"error":recovery(&e.to_string())});
                 m
             }),
             _ => return Some(error(id, -32601, "Method not found")),

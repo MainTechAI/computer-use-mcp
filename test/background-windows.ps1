@@ -8,6 +8,7 @@ public class BackgroundFixture : Form {
     public BackgroundFixture() {
         Text = "MCP background fixture";
         ShowInTaskbar = false;
+        Opacity = 0.01;
         StartPosition = FormStartPosition.Manual;
         Left = 80;
         Top = 80;
@@ -23,8 +24,31 @@ public class BackgroundFixture : Form {
             (check.Checked && input.Text == "T3 \u2713" ? "Passed" : "Failed");
     }
 }
+public class DenseFixture : Form {
+    protected override bool ShowWithoutActivation { get { return true; } }
+    public DenseFixture() {
+        Text = "MCP pagination fixture";
+        ShowInTaskbar = false;
+        Opacity = 0.01;
+        StartPosition = FormStartPosition.Manual;
+        Left = 80;
+        Top = 80;
+        Width = 480;
+        Height = 410;
+        SuspendLayout();
+        for (int i = 0; i < 260; i++) {
+            Controls.Add(new Button {
+                Text = "Page item " + i.ToString("D3"),
+                Left = (i % 20) * 22, Top = (i / 20) * 26, Width = 21, Height = 24
+            });
+        }
+        ResumeLayout();
+    }
+}
 '@ -ReferencedAssemblies System.Windows.Forms,System.Drawing
 $form = New-Object BackgroundFixture
+$dense = New-Object DenseFixture
+$form.Add_Shown({ $dense.Show() })
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 45000
 $timer.Add_Tick({ $form.Close() })

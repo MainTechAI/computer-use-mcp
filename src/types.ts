@@ -218,12 +218,18 @@ export interface BackgroundControl {
 export interface BackgroundRequest {
   window: WindowInfo;
   action: "inspect" | BackgroundAction;
+  query?: string;
+  roles?: string[];
+  offset?: number;
+  maxControls?: number;
   key?: string;
   text?: string;
 }
 
 export interface BackgroundResult {
   controls?: BackgroundControl[];
+  totalControls?: number;
+  matchedControls?: number;
   truncated?: boolean;
 }
 
@@ -234,6 +240,7 @@ export interface DesktopDriver {
   getStatus(): Promise<DriverStatus>;
   getDisplays(): Promise<DisplayInfo[]>;
   getCursorPosition(): Promise<Point>;
+  windowAtPoint?(point: Point): Promise<{ id: string | null }>;
   screenshot(options?: ScreenshotOptions): Promise<ScreenshotResult>;
 
   mouseMove(options: MouseMoveOptions): Promise<Point>;

@@ -8,6 +8,7 @@ import {
   screenPointToImage,
 } from "./coordinates.js";
 import { parseKeyChord } from "./keys.js";
+import { checkObservation, recovery, refreshTarget, sameFrame, TreeHistory, waitForText } from "./observation.js";
 import { registerBackgroundTool } from "./background.js";
 import {
   assertInputAllowed,
@@ -41,6 +42,7 @@ export interface ComputerUseServerOptions {
 
 interface SessionState {
   lastCapture: CaptureMapping | null;
+  captureWindow?: WindowInfo;
   lastVirtualBounds: Rect | null;
 }
 
@@ -52,6 +54,7 @@ function formatError(err: unknown): CallToolResult {
   const message = err instanceof Error ? err.message : String(err);
   return {
     isError: true,
+    structuredContent: { error: recovery(message) },
     content: [{ type: "text", text: `Error: ${message}` }],
   };
 }
@@ -226,6 +229,32 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
     lastVirtualBounds: null,
   };
 
+  const history = new TreeHistory();
+
+  async function guardImageInput(args: {
+    action: string; coordSpace?: CoordSpace; x?: number; y?: number;
+    fromX?: number; fromY?: number; toX?: number; toY?: number;
+  }, bounds: Rect) {
+    const captured = state.captureWindow;
+    const mapping = state.lastCapture;
+    if (!captured || args.coordSpace === "screen" ||
+        (args.action === "up" && args.x === undefined && args.y === undefined)) return;
+    const point = (x?: number, y?: number) => {
+      if (x === undefined || y === undefined) throw new Error("Missing image coordinate.");
+      return resolveToScreenPoint(x, y, "image", mapping, bounds).screen;
+    };
+    const points = args.action === "drag"
+      ? [point(args.fromX, args.fromY), point(args.toX, args.toY)]
+      : [args.x === undefined && args.y === undefined ? await driver.getCursorPosition() : point(args.x, args.y)];
+    const current = await refreshTarget(driver, policy, captured);
+    if (!sameFrame(captured, current)) throw new Error("Captured window moved or resized. Take a new screenshot.");
+    for (const pt of points) {
+      const hit = await driver.windowAtPoint?.(pt);
+      if (hit?.id !== captured.id) throw new Error("Captured window is occluded or unavailable at this point. Use computer_background or take a new screenshot.");
+    }
+    if (mapping !== state.lastCapture) throw new Error("Captured window changed during input checks. Take a new screenshot.");
+  }
+
   const server = new McpServer(
     {
       name: SERVER_NAME,
@@ -275,7 +304,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
   // 2. computer_screenshot
   server.tool(
     "computer_screenshot",
-    "Capture a screenshot of a display, all displays, or a specific window. Returns exact image-to-screen coordinate mapping metadata plus the image. Subsequent mouse tools automatically map coordinates from this screenshot.",
+    "Capture a screenshot of a display, all displays, or a specific window. Returns exact image-to-screen coordinate mapping metadata plus the image. Image input checks the captured window at the target point. Use computer_background for covered controls.",
     {
       display: z
         .union([z.number().int().min(0), z.literal("all")])
@@ -293,19 +322,15 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
     },
     async (args) => {
       try {
-        let resolvedWindowId = args.windowId;
-        if (!resolvedWindowId && (args.windowTitle || args.processName)) {
-          const matched = await findMatchingWindow(driver, {
-            title: args.windowTitle,
-            processName: args.processName,
-          });
-          assertTargetWindowAllowed(policy, matched);
-          resolvedWindowId = matched.id;
-        }
+        const target = args.windowId || args.windowTitle || args.processName
+          ? await findMatchingWindow(driver, { windowId: args.windowId, title: args.windowTitle, processName: args.processName })
+          : undefined;
+        if (target) assertTargetWindowAllowed(policy, target);
 
         const shot = await driver.screenshot({
           display: args.display,
-          windowId: resolvedWindowId,
+          windowId: target?.id,
+          region: driver.platform === "linux" ? target?.bounds : undefined,
           format: args.format ?? "jpeg",
           quality: args.quality ?? 85,
           maxWidth: args.maxWidth ?? policy.defaultMaxWidth,
@@ -314,13 +339,14 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
         });
 
         state.lastCapture = shot.mapping;
+        state.captureWindow = target && structuredClone(target);
         if (!state.lastVirtualBounds) {
           const status = await driver.getStatus();
           state.lastVirtualBounds = status.virtualBounds;
         }
 
         const windows = args.includeWindows ? await driver.listWindows() : undefined;
-        return formatScreenshotPayload(shot, undefined, windows);
+        return formatScreenshotPayload(shot, { targetWindow: target }, windows);
       } catch (err) {
         return formatError(err);
       }
@@ -353,6 +379,10 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
           vb,
         );
 
+        const target = args.coordSpace !== "screen" ? state.captureWindow : undefined;
+        if (target && !sameFrame(target, await refreshTarget(driver, policy, target))) {
+          throw new Error("Captured window moved or resized. Take a new screenshot.");
+        }
         const shot = await driver.screenshot({
           region,
           format: args.format ?? "png",
@@ -362,7 +392,8 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
 
         shot.mapping.label = `zoom:${region.x},${region.y},${region.width}x${region.height}`;
         state.lastCapture = shot.mapping;
-        return formatScreenshotPayload(shot, { zoomedRegionScreen: region });
+        state.captureWindow = target;
+        return formatScreenshotPayload(shot, { zoomedRegionScreen: region, targetWindow: target });
       } catch (err) {
         return formatError(err);
       }
@@ -411,6 +442,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
       try {
         await checkSafetyBeforeInput(driver, policy);
         const vb = await resolveVirtualBounds(driver, state);
+        await guardImageInput(args, vb);
         const space: CoordSpace = args.coordSpace ?? "image";
 
         const mapPt = (x?: number, y?: number) => {
@@ -550,6 +582,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
             showCursor: true,
           });
           state.lastCapture = shot.mapping;
+          state.captureWindow = undefined;
           return formatScreenshotPayload(shot, { mouse: detail });
         }
 
@@ -644,6 +677,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
             showCursor: true,
           });
           state.lastCapture = shot.mapping;
+          state.captureWindow = undefined;
           return formatScreenshotPayload(shot, { keyboard: detail });
         }
 
@@ -736,8 +770,8 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
           const step = args.steps[i];
           if (step.action !== "wait" && step.action !== "focus_window") {
             await checkSafetyBeforeInput(driver, policy);
+            if (step.action !== "type" && step.action !== "press") await guardImageInput(step, vb);
           }
-
           switch (step.action) {
             case "wait": {
               await sleep(step.ms);
@@ -855,6 +889,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
             showCursor: true,
           });
           state.lastCapture = shot.mapping;
+          state.captureWindow = undefined;
           return formatScreenshotPayload(shot, {
             batch: { dryRun: policy.dryRun, completedSteps: completed.length, steps: completed },
           });
@@ -876,6 +911,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
         const msg = err instanceof Error ? err.message : String(err);
         return {
           isError: true,
+          structuredContent: { error: recovery(msg) },
           content: [
             {
               type: "text",
@@ -1026,7 +1062,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
   // 8. computer_ui_tree
   server.tool(
     "computer_ui_tree",
-    "Inspect the native OS accessibility / UI Automation tree of the active or specified window. Returns compact control lines with roles, labels, and exact click centers (both physical screen and last-screenshot image coordinates). Password field values are automatically redacted.",
+    "Inspect the native OS accessibility / UI Automation tree of the active or specified window. Returns roles, labels, screen centers and image coordinates when the capture matches. Use diff for repeated reads. Password field values are automatically redacted.",
     {
       windowId: z.string().optional().describe("Target window ID. Defaults to active foreground window."),
       title: z.string().optional().describe("Match target window by title substring."),
@@ -1035,6 +1071,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
       roles: z.array(z.string()).optional().describe('Filter by control roles (e.g. ["Button", "Edit", "MenuItem"]).'),
       maxDepth: z.number().int().min(1).max(15).optional().describe("Maximum accessibility tree depth. Default: 6."),
       maxElements: z.number().int().min(1).max(500).optional().describe("Maximum elements to return. Default: 150."),
+      diff: z.boolean().optional().describe("Return added (+) and removed (-) lines since the last complete tree for this window and filters. First or truncated reads return a full snapshot."),
       includeOffscreen: z.boolean().optional().describe("Include offscreen elements. Default: false."),
     },
     async (args) => {
@@ -1045,14 +1082,18 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
         if (!target) throw new Error("No focused window. Use computer_windows to select one.");
         assertTargetWindowAllowed(policy, target);
 
-        const tree = await driver.getUiTree({
+        const options = {
           windowId: target.id,
           query: args.query,
           roles: args.roles,
           maxDepth: args.maxDepth ?? 6,
           maxElements: args.maxElements ?? 150,
           includeOffscreen: args.includeOffscreen ?? false,
-        });
+        };
+        const tree = await driver.getUiTree(options);
+        checkObservation(tree.window, target);
+        const compatible = !state.captureWindow || sameFrame(state.captureWindow, target);
+        const rows: string[] = [];
 
         const lines: string[] = [];
         if (tree.window) {
@@ -1064,17 +1105,20 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
 
         for (const el of tree.elements) {
           const indent = "  ".repeat(Math.min(el.depth, 6));
+          if (el.isPassword) {
+            rows.push(indent + el.role + " [REDACTED] (password)");
+            continue;
+          }
           const namePart = el.name ? ` "${el.name}"` : "";
           const valPart = el.value !== undefined ? ` = "${el.value}"` : "";
           const idPart = el.automationId ? ` #${el.automationId}` : "";
           const flags: string[] = [];
           if (!el.isEnabled) flags.push("disabled");
           if (el.isOffscreen) flags.push("offscreen");
-          if (el.isPassword) flags.push("password");
           const flagPart = flags.length > 0 ? ` (${flags.join(",")})` : "";
 
           let coordPart = ` @screen:${el.center.x},${el.center.y}`;
-          if (state.lastCapture) {
+          if (compatible && state.lastCapture) {
             const imgPt = screenPointToImage(el.center, state.lastCapture);
             if (
               imgPt.x >= 0 &&
@@ -1086,11 +1130,15 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
             }
           }
 
-          lines.push(
+          rows.push(
             `${indent}[${el.ref}] ${el.role}${namePart}${valPart}${idPart}${flagPart}${coordPart} ${el.bounds.width}x${el.bounds.height}`,
           );
         }
 
+        const m = compatible && state.lastCapture;
+        const frame = m ? [m.originX, m.originY, m.imageWidth, m.imageHeight, m.scaleX, m.scaleY] : null;
+        const key = JSON.stringify([target.pid, target.processName, target.title, options, frame]);
+        lines.push(...history.render(key, rows, tree.truncated, args.diff));
         return {
           content: [{ type: "text", text: lines.join("\n") }],
         };
@@ -1139,53 +1187,34 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
   // 10. computer_wait
   server.tool(
     "computer_wait",
-    "Wait a fixed delay or until a named control becomes visible and enabled in the focused window. Use untilText to avoid guessing delays.",
+    "Wait a fixed delay or for a visible enabled accessible name. Targets windowId, then the last captured window, otherwise the foreground. Keeps the target for the closing screenshot.",
     {
+      windowId: z.string().trim().min(1).optional().describe("Wait and capture this exact window without focusing it."),
       ms: z.number().int().min(50).max(10000).describe("Wait duration in milliseconds."),
       untilText: z.string().trim().min(1).max(200).optional().describe("Accessible name contains this text. ms becomes the timeout. No input is sent."),
       screenshotAfter: z.boolean().optional().describe("Return a fresh screenshot after waiting. Default: true."),
     },
     async (args) => {
       try {
-        const result: Record<string, unknown> = { waitedMs: args.ms };
+        let target = args.windowId ? await findMatchingWindow(driver, { windowId: args.windowId }) : state.captureWindow;
+        let result: Record<string, unknown> = { waitedMs: args.ms, windowId: target?.id };
         if (args.untilText) {
-          const start = performance.now();
-          const target = await driver.getActiveWindow();
-          if (!target) throw new Error("No focused window.");
-          const needle = args.untilText.toLowerCase();
-          while (true) {
-            const active = await driver.getActiveWindow();
-            if (!active || active.id !== target.id) throw new Error("Focus changed. Take a new screenshot.");
-            assertTargetWindowAllowed(policy, active);
-            const tree = await driver.getUiTree({ windowId: target.id, query: args.untilText, maxElements: 100 });
-            const match = tree.elements.find(el => !el.isPassword && !el.isOffscreen && el.isEnabled &&
-              el.name.toLowerCase().includes(needle));
-            const elapsed = Math.round(performance.now() - start);
-            result.waitedMs = elapsed;
-            if (match) {
-              result.matched = true;
-              result.windowId = target.id;
-              result.role = match.role;
-              result.screen = match.center;
-              break;
-            }
-            if (elapsed >= args.ms) {
-              result.matched = false;
-              break;
-            }
-            await sleep(Math.min(args.ms - elapsed, 200));
-          }
+          result = await waitForText(driver, policy, args.untilText, args.ms, target);
         } else {
           await sleep(args.ms);
         }
+        if (target) target = await refreshTarget(driver, policy, target);
         if (args.screenshotAfter !== false) {
           const shot = await driver.screenshot({
-            display: state.lastCapture?.displayIndex ?? undefined,
+            windowId: target?.id,
+            region: driver.platform === "linux" ? target?.bounds : undefined,
+            display: target ? undefined : state.lastCapture?.displayIndex ?? undefined,
             maxWidth: policy.defaultMaxWidth,
             showCursor: true,
           });
           state.lastCapture = shot.mapping;
-          return formatScreenshotPayload(shot, result);
+          state.captureWindow = target && structuredClone(target);
+          return formatScreenshotPayload(shot, { ...result, targetWindow: target });
         }
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],

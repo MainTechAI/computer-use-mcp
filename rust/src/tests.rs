@@ -11,6 +11,9 @@ struct Fixture {
     cursor: V,
     cursor_over_target: Option<bool>,
     controls: Option<V>,
+    tree: Option<V>,
+    hit: Option<String>,
+    reads: Vec<(String, V)>,
     sent: Vec<(String, V)>,
 }
 type Fake = Rc<RefCell<Fixture>>;
@@ -18,7 +21,9 @@ type Fake = Rc<RefCell<Fixture>>;
 impl Driver for Fake {
     fn call(&mut self, method: &str, p: &V) -> Result<V> {
         let mut f = self.borrow_mut();
+        f.reads.push((method.into(), p.clone()));
         let data = match method {
+            "windowAtPoint" => json!({"id":f.hit}),
             "getStatus" => json!({"virtualBounds":{"x":-1600,"y":0,"width":3520,"height":1080}}),
             "getCursorPosition" => f.cursor.clone(),
             "getActiveWindow" => f.window.clone(),
@@ -42,10 +47,10 @@ impl Driver for Fake {
             "background" if p["action"] == "inspect" => f.controls.clone().unwrap_or_else(|| {
                 json!({"controls":[{"key":"native-secret","role":"Button","name":"Apply","actions":["invoke"]}]})
             }),
-            "getUiTree" => json!({"elements":[
+            "getUiTree" => f.tree.clone().unwrap_or_else(||json!({"elements":[
                 {"role":"Edit","isPassword":true,"isEnabled":true,"name":"private","value":"private"},
                 {"role":"Button","isEnabled":true,"name":"Apply","center":{"x":-1500,"y":80}}
-            ]}),
+            ]})),
             "getClipboard" => json!({"text":"test"}),
             _ => {
                 f.sent.push((method.into(), p.clone()));
@@ -65,6 +70,9 @@ fn setup(policy: Policy) -> (Protocol<Fake>, Fake) {
         cursor: json!({"x":10,"y":10}),
         cursor_over_target: None,
         controls: None,
+        tree: None,
+        hit: None,
+        reads: vec![],
         sent: vec![],
     }));
     (Protocol::new(f.clone(), policy).unwrap(), f)
@@ -480,4 +488,179 @@ fn background_inspect_filters_and_caps() {
         "background",
         json!({"action":"invoke","windowId":"5","ref":"abc","query":"Save"}),
     );
+}
+
+fn other_window(f: &Fake) {
+    let mut second = f.borrow().window.clone();
+    second["id"] = "9".into();
+    second["pid"] = 99.into();
+    f.borrow_mut().extra_windows.push(second);
+}
+
+#[test]
+fn window_wait_keeps_target_and_rejects_replaced_windows() {
+    let (mut p, f) = setup(Policy::default());
+    other_window(&f);
+    data(&mut p, "screenshot", json!({"windowId":"9"}));
+    let tree = call(&mut p, "ui_tree", json!({}));
+    assert!(!tree.to_string().contains("@img:"));
+    assert!(
+        call(&mut p, "ui_tree", json!({"windowId":"9"}))
+            .to_string()
+            .contains("@img:")
+    );
+    let wait = data(&mut p, "wait", json!({"ms":50,"untilText":"apply"}));
+    assert_eq!(wait["wait"]["matched"], true);
+    assert_eq!(wait["targetWindow"]["id"], "9");
+    assert_eq!(
+        f.borrow()
+            .reads
+            .iter()
+            .rev()
+            .find(|r| r.0 == "getUiTree")
+            .unwrap()
+            .1["windowId"],
+        "9"
+    );
+    let zoom = data(&mut p, "zoom", json!({"x1":0,"y1":0,"x2":40,"y2":30}));
+    assert_eq!(zoom["targetWindow"]["id"], "9");
+    let explicit = data(
+        &mut p,
+        "wait",
+        json!({"ms":50,"windowId":"5","screenshotAfter":false}),
+    );
+    assert_eq!(explicit["windowId"], "5");
+    f.borrow_mut().extra_windows[0]["pid"] = 123.into();
+    denied(&mut p, "wait", json!({"ms":50,"untilText":"Apply"}));
+    denied(&mut p, "zoom", json!({"x1":0,"y1":0,"x2":40,"y2":30}));
+    assert_eq!(
+        data(&mut p, "wait", json!({"ms":50,"windowId":"5"}))["targetWindow"]["id"],
+        "5"
+    );
+}
+
+#[test]
+fn guard_occluded_and_moved_window_before_any_mouse_dispatch() {
+    let (mut p, f) = setup(Policy::default());
+    data(&mut p, "screenshot", json!({"windowId":"5"}));
+    f.borrow_mut().sent.clear();
+    f.borrow_mut().hit = Some("7".into());
+    let click = json!({"action":"click","x":10,"y":20});
+    let err = call(&mut p, "mouse", click.clone());
+    assert_eq!(err["structuredContent"]["error"]["code"], "window_occluded");
+    denied(
+        &mut p,
+        "batch",
+        json!({"steps":[click],"screenshotAfter":false}),
+    );
+    denied(&mut p, "mouse", json!({"action":"click"}));
+    denied(
+        &mut p,
+        "mouse",
+        json!({"action":"drag","fromX":0,"fromY":1,"toX":15,"toY":10}),
+    );
+    assert!(f.borrow().sent.is_empty());
+    f.borrow_mut().hit = Some("5".into());
+    data(&mut p, "mouse", click.clone());
+    f.borrow_mut().window["bounds"]["x"] = 0.into();
+    assert_eq!(
+        call(&mut p, "mouse", click)["structuredContent"]["error"]["code"],
+        "stale_capture"
+    );
+    assert_eq!(f.borrow().sent.len(), 1);
+    data(
+        &mut p,
+        "mouse",
+        json!({"action":"click","coordSpace":"screen","x":100,"y":100}),
+    );
+}
+
+#[test]
+fn verified_actions_keep_other_window_refs_and_never_redispatch() {
+    let (mut p, f) = setup(Policy::default());
+    other_window(&f);
+    let inspect = json!({"windowId":"9","action":"inspect"});
+    let first = data(&mut p, "background", inspect.clone());
+    data(
+        &mut p,
+        "background",
+        json!({"windowId":"5","action":"inspect"}),
+    );
+    let mut op = json!({"windowId":"9","action":"invoke","ref":first["controls"][0]["ref"],"verify":{"untilText":"Apply","timeoutMs":50}});
+    let ok = data(&mut p, "background", op.clone());
+    assert_eq!(ok["verified"], true);
+    assert_eq!(ok["timedOut"], false);
+    assert_eq!(f.borrow().reads.last().unwrap().1["windowId"], "9");
+    op["verify"]["untilText"] = "private".into();
+    let timeout = data(&mut p, "background", op.clone());
+    assert_eq!(timeout["timedOut"], true);
+    assert_eq!(timeout["dispatched"], true);
+    assert_eq!(timeout["verified"], false);
+    f.borrow_mut().tree = Some(json!({"window":{"id":"9","pid":88},"elements":[]}));
+    let replaced = data(&mut p, "background", op.clone());
+    assert_eq!(replaced["dispatched"], true);
+    assert_eq!(replaced["verified"], false);
+    assert_eq!(replaced["timedOut"], false);
+    assert_eq!(replaced["verificationError"]["code"], "window_unavailable");
+    op["verify"]["untilText"] = " ".into();
+    denied(&mut p, "background", op.clone());
+    op["verify"] = json!({"untilText":"Apply","other":"private"});
+    let invalid = call(&mut p, "background", op.clone());
+    assert!(!invalid.to_string().contains("private"));
+    assert_eq!(
+        invalid["structuredContent"]["error"]["code"],
+        "invalid_arguments"
+    );
+    denied(
+        &mut p,
+        "background",
+        json!({"windowId":"9","action":"inspect","verify":{"untilText":"A"}}),
+    );
+    assert_eq!(f.borrow().sent.len(), 3);
+}
+
+#[test]
+fn paged_native_results_do_not_apply_offset_twice() {
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().controls = Some(
+        json!({"controls":[{"role":"Edit","key":"secret","name":"Last","actions":["setValue"]}],"totalControls":450,"matchedControls":251,"truncated":true}),
+    );
+    let page = data(
+        &mut p,
+        "background",
+        json!({"windowId":"5","action":"inspect","offset":250,"maxControls":5,"roles":["Edit"]}),
+    );
+    assert_eq!(page["controls"][0]["name"], "Last");
+    assert_eq!(page["totalControls"], 450);
+    assert_eq!(page["scanTruncated"], true);
+    assert!(page["nextOffset"].is_null());
+    assert!(!page.to_string().contains("secret"));
+    let f = f.borrow();
+    let native = &f.reads.last().unwrap().1;
+    assert_eq!(native["offset"], 250);
+    assert_eq!(native["roles"], json!(["Edit"]));
+}
+
+#[test]
+fn tree_diffs_are_scoped_redacted_and_handle_truncation() {
+    let (mut p, f) = setup(Policy::default());
+    let args = json!({"diff":true});
+    let tree = |p: &mut Protocol<Fake>, args: V| {
+        call(p, "ui_tree", args)["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(tree(&mut p, args.clone()).contains("Full snapshot"));
+    let unchanged = tree(&mut p, args.clone());
+    assert!(unchanged.contains("Changes (+0, -0)") && !unchanged.contains("Apply"));
+    assert!(tree(&mut p, json!({"diff":true,"query":"Apply"})).contains("Full snapshot"));
+    f.borrow_mut().tree =
+        Some(json!({"elements":[{"role":"Button","name":"Done","center":{"x":2,"y":3}}]}));
+    let diff = tree(&mut p, args.clone());
+    assert!(diff.contains("+ Button") && diff.contains("- Button") && !diff.contains("private"));
+    f.borrow_mut().tree = Some(json!({"elements":[],"truncated":true}));
+    assert!(tree(&mut p, args.clone()).contains("Full snapshot"));
+    f.borrow_mut().tree = None;
+    assert!(tree(&mut p, args).contains("Full snapshot"));
 }

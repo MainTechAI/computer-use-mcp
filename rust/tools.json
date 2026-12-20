@@ -13,7 +13,7 @@
   },
   {
     "name": "computer_screenshot",
-    "description": "Capture a screenshot of a display, all displays, or a specific window. Returns exact image-to-screen coordinate mapping metadata plus the image. Subsequent mouse tools automatically map coordinates from this screenshot.",
+    "description": "Capture a screenshot of a display, all displays, or a specific window. Returns exact image-to-screen coordinate mapping metadata plus the image. Image input checks the captured window at the target point. Use computer_background for covered controls.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -726,7 +726,7 @@
   },
   {
     "name": "computer_ui_tree",
-    "description": "Inspect the native OS accessibility / UI Automation tree of the active or specified window. Returns compact control lines with roles, labels, and exact click centers (both physical screen and last-screenshot image coordinates). Password field values are automatically redacted.",
+    "description": "Inspect the native OS accessibility / UI Automation tree of the active or specified window. Returns roles, labels, screen centers and image coordinates when the capture matches. Use diff for repeated reads. Password field values are automatically redacted.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -764,6 +764,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 500
+        },
+        "diff": {
+          "description": "Return added (+) and removed (-) lines since the last complete tree for this window and filters. First or truncated reads return a full snapshot.",
+          "type": "boolean"
         },
         "includeOffscreen": {
           "description": "Include offscreen elements. Default: false.",
@@ -805,10 +809,15 @@
   },
   {
     "name": "computer_wait",
-    "description": "Wait a fixed delay or until a named control becomes visible and enabled in the focused window. Use untilText to avoid guessing delays.",
+    "description": "Wait a fixed delay or for a visible enabled accessible name. Targets windowId, then the last captured window, otherwise the foreground. Keeps the target for the closing screenshot.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "windowId": {
+          "description": "Wait and capture this exact window without focusing it.",
+          "type": "string",
+          "minLength": 1
+        },
         "ms": {
           "type": "integer",
           "minimum": 50,
@@ -837,7 +846,7 @@
   },
   {
     "name": "computer_background",
-    "description": "Inspect a window from computer_windows, then invoke a button, toggle, select, or replace a field's entire value by ref. Targets native controls without moving the pointer or requesting focus. Apps may raise their own windows. Re-inspect to confirm effects. Never use for credentials.",
+    "description": "Inspect a window from computer_windows, then invoke a button, toggle, select, or replace a field's entire value by ref. Targets native controls without moving the pointer or requesting focus. Apps may raise their own windows. Use verify.untilText to check a postcondition without repeating an action. Inspect pages replace refs for that window only. Never use for credentials.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -856,7 +865,7 @@
           ]
         },
         "ref": {
-          "description": "Control ref from the last background inspection, valid for 60 seconds.",
+          "description": "Ref from the latest inspection of this window, valid for 60s. Up to 16 windows retained.",
           "type": "string",
           "minLength": 1
         },
@@ -875,6 +884,32 @@
           "items": {
             "type": "string"
           }
+        },
+        "offset": {
+          "description": "For inspect, pass nextOffset with the same filters to read the next page.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2500
+        },
+        "verify": {
+          "description": "Actions only. Wait for a visible enabled accessible name containing this text in the same window (default 3000ms).",
+          "type": "object",
+          "properties": {
+            "untilText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 10000
+            }
+          },
+          "required": [
+            "untilText"
+          ],
+          "additionalProperties": false
         },
         "maxControls": {
           "description": "Only for action=\"inspect\". Maximum matching controls to return (default: 250).",

@@ -1,4 +1,5 @@
 // Opt-in interactive Windows test. Only act on the fixture process we just spawned.
+import { binary } from "../rust/scripts/client.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,7 +14,9 @@ async function call(name, args = {}) {
 }
 let fixture;
 try {
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["dist/index.js"] }));
+  await client.connect(new StdioClientTransport(process.argv.includes("--rust")
+    ? { command: binary, args: [] }
+    : { command: process.execPath, args: ["dist/index.js"] }));
   let { cursor } = await call("computer_status");
   let idleSince = Date.now();
   const deadline = idleSince + 30000;
@@ -26,22 +29,35 @@ try {
   }
   fixture = spawn("powershell.exe", ["-NoProfile", "-STA", "-File", "test/background-windows.ps1"],
     { windowsHide: true, stdio: ["ignore", "ignore", "inherit"] });
-  let windowId;
-  for (let i = 0; i < 30 && !windowId; i++) {
+  let windowId, denseId;
+  for (let i = 0; i < 75 && (!windowId || !denseId); i++) {
     const { windows } = await call("computer_windows", { action: "list" });
     windowId = windows.find(w => w.pid === fixture.pid && w.title === "MCP background fixture")?.id;
-    if (!windowId) await sleep(100);
+    denseId = windows.find(w => w.pid === fixture.pid && w.title === "MCP pagination fixture")?.id;
+    if (!windowId || !denseId) await sleep(100);
   }
-  assert.ok(windowId, "Fixture not visible");
+  assert.ok(windowId && denseId, "Fixtures not visible");
   const inspect = async () => (await call("computer_background", { windowId, action: "inspect" })).controls;
   const controls = await inspect();
   assert.ok(!controls.some(c => c.name === "Protected"));
+  // This inspection must not invalidate controls from the first window.
+  const dense = { windowId: denseId, action: "inspect", query: "Page item", roles: ["Button"] };
+  const page = await call("computer_background", dense);
+  assert.equal(page.nextOffset, 250);
+  assert.equal(page.matchedControls, 260);
+  const last = await call("computer_background", { ...dense, offset: page.nextOffset });
+  assert.equal(last.controls.length, 10);
+  const tail = await call("computer_background", { ...dense, query: last.controls[9].name });
+  assert.equal(tail.controls.length, 1);
+  assert.equal(tail.controls[0].name, last.controls[9].name);
   const before = await call("computer_status");
   assert.notEqual(before.activeWindow?.id, windowId);
   for (const [name, action, text] of [["Input", "setValue", "T3 ✓"], ["Option", "toggle"], ["Apply", "invoke"]]) {
     const control = controls.find(c => c.name === name);
     assert.ok(control?.actions.includes(action), JSON.stringify(controls));
-    const result = await call("computer_background", { windowId, action, ref: control.ref, text });
+    const verify = action === "invoke" ? { untilText: "Passed", timeoutMs: 2000 } : undefined;
+    const result = await call("computer_background", { windowId, action, ref: control.ref, text, verify });
+    if (verify) assert.equal(result.verified, true, JSON.stringify(result));
     assert.equal(result.dispatched, true);
     assert.equal(result.focusChanged, false, action + " changed focus");
     assert.equal(result.cursorChanged, false, action + " moved cursor");
@@ -52,7 +68,7 @@ try {
   const after = await call("computer_status");
   assert.equal(after.activeWindow?.id, before.activeWindow?.id);
   assert.deepEqual(after.cursor, before.cursor);
-  console.log("Background edit, toggle and invoke passed. Cursor and foreground window unchanged.");
+  console.log("Pagination, cross-window refs, edit, toggle and verified invoke passed. Cursor and foreground window unchanged.");
 } finally {
   fixture?.kill();
   await client.close();

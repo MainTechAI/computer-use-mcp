@@ -56,6 +56,16 @@ public static class T3ComputerUseNative
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    public static string WindowAtPoint(int x, int y)
+    {
+        var hit = WindowFromPoint(new POINT { X = x, Y = y });
+        return GetAncestor(hit, 2 /* GA_ROOT */).ToInt64().ToString();
+    }
+
     // --- Cursor & Input ---
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT
@@ -1271,8 +1281,9 @@ public static class T3ComputerUseNative
     }
 
     // Keep actual UIA objects, never replay a tree index or screen coordinate.
-    private static readonly Dictionary<string, AutomationElement> background =
-        new Dictionary<string, AutomationElement>();
+    private static readonly Dictionary<string, Dictionary<string, AutomationElement>> inspections =
+        new Dictionary<string, Dictionary<string, AutomationElement>>();
+    private static readonly List<string> inspectionOrder = new List<string>();
 
     private static string ControlKey(AutomationElement el, out string role)
     {
@@ -1446,7 +1457,7 @@ public static class T3ComputerUseNative
         return new InvalidOperationException("Background '" + action + "' failed: " + (string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message) + ". Inspect this window again.");
     }
 
-    public static object Background(string id, int pid, string title, string action, string key, string text)
+    public static object Background(string id, int pid, string title, string action, string key, string text, string query, string[] roles, int offset, int limit)
     {
         var hwnd = ParseHwnd(id);
         if (!IsWindow(hwnd))
@@ -1464,13 +1475,19 @@ public static class T3ComputerUseNative
             var walker = TreeWalker.ControlViewWalker;
             if (action == "inspect")
             {
-                background.Clear();
+                inspections.Remove(id);
+                inspectionOrder.Remove(id);
+                var page = new Dictionary<string, AutomationElement>();
+                var wanted = new HashSet<string>((roles ?? new string[0]).Select(s => s.Trim()).Where(s => s.Length > 0), StringComparer.OrdinalIgnoreCase);
+                query = (query ?? "").Trim();
+                int totalControls = 0, matchedControls = 0;
+                if (limit < 1 || limit > 250) limit = 250;
                 var controls = new List<Dictionary<string, object>>();
                 var queue = new Queue<Tuple<AutomationElement, bool>>();
                 queue.Enqueue(Tuple.Create(root, false));
                 int visited = 0;
                 bool truncated = false;
-                while (queue.Count > 0 && controls.Count < 250)
+                while (queue.Count > 0)
                 {
                     var node = queue.Dequeue();
                     var el = node.Item1;
@@ -1513,24 +1530,39 @@ public static class T3ComputerUseNative
                         if (actions.Count == 0) continue;
                         string role;
                         string token = ControlKey(el, out role);
+                        var name = (string.IsNullOrEmpty(cur.Name) ? cur.AutomationId : cur.Name) ?? "";
+                        totalControls++;
+                        if (wanted.Count != 0 && !wanted.Contains(role)) continue;
+                        if (query.Length > 0 && name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                            role.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                            (value ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        if (matchedControls++ < offset || controls.Count >= limit) continue;
                         var item = new Dictionary<string, object> {
                             { "key", token }, { "role", role },
-                            { "name", string.IsNullOrEmpty(cur.Name) ? cur.AutomationId : cur.Name }, { "actions", actions }
+                            { "name", name }, { "actions", actions }
                         };
                         if (value != null) item["value"] = value.Substring(0, Math.Min(value.Length, 160));
-                        background[token] = el;
+                        page[token] = el;
                         controls.Add(item);
                     }
                     catch (ElementNotAvailableException) { }
                     catch (InvalidOperationException) { }
                     catch (COMException) { }
                 }
-                return new { controls = controls, truncated = truncated || queue.Count > 0 };
+                if (inspectionOrder.Count >= 16)
+                {
+                    inspections.Remove(inspectionOrder[0]);
+                    inspectionOrder.RemoveAt(0);
+                }
+                inspections[id] = page;
+                inspectionOrder.Add(id);
+                return new { controls, truncated, totalControls, matchedControls };
             }
 
             AutomationElement target;
             string targetRole;
-            if (!background.TryGetValue(key, out target) || !CanUse(target, pid) || ControlKey(target, out targetRole) != key)
+            Dictionary<string, AutomationElement> background;
+            if (!inspections.TryGetValue(id, out background) || !background.TryGetValue(key, out target) || !CanUse(target, pid) || ControlKey(target, out targetRole) != key)
                 throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
             var parent = target;
             for (int i = 0; i < 64 && parent != null && !Automation.Compare(root, parent); i++)
@@ -1833,8 +1865,12 @@ function Handle-Request($req) {
             $off = if ($null -ne $p.includeOffscreen) { [bool]$p.includeOffscreen } else { $false }
             return [T3ComputerUseNative]::GetUiTree($winId, $q, $roles, $md, $me, $off)
         }
+        'windowAtPoint' {
+            return @{ id = [T3ComputerUseNative]::WindowAtPoint([int]$p.x, [int]$p.y) }
+        }
         'background' {
-            return [T3ComputerUseNative]::Background([string]$p.window.id, [int]$p.window.pid, [string]$p.window.title, [string]$p.action, [string]$p.key, [string]$p.text)
+            $roles = ConvertTo-StringArray $p.roles
+            return [T3ComputerUseNative]::Background([string]$p.window.id, [int]$p.window.pid, [string]$p.window.title, [string]$p.action, [string]$p.key, [string]$p.text, [string]$p.query, $roles, [int]$p.offset, [int]$p.maxControls)
         }
         'getClipboard' {
             return @{ text = [T3ComputerUseNative]::GetClipboardText() }
