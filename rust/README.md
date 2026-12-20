@@ -26,7 +26,7 @@ Build inside a trusted checkout. The binary looks for its helpers relative to `r
 | Windows 10/11 | Rust calls Win32 directly for status, displays, cursor, active window, window listing, screenshots and zoom. GDI scales into a top-down bitmap. Rust encodes JPEG or PNG. Input, clipboard, accessibility and window changes use the repository's [PowerShell worker](../native/windows/worker.ps1), started on demand and reused. No Node runtime is needed to serve MCP on Windows. |
 | macOS and Linux | A persistent [Node adapter](scripts/driver.mjs) calls the repository's existing platform drivers. Node and the compiled `dist/` directory are required. The same accessibility and desktop session limitations apply, including limited UI tree support. |
 
-The first worker call includes worker startup. A worker timeout ends that worker and fails the request. Inspect the result before repeating any action that might have taken effect. The server caps requests at 8 MiB and Windows output images at 32 million pixels. Window capture on Windows and Linux captures the visible screen rectangle, including anything covering it.
+The first worker call includes worker startup. A worker timeout ends that worker and fails the request. Inspect the result before repeating any action that might have taken effect. The server caps requests at 8 MiB and Windows output images at 32 million pixels. Window capture on Windows uses `PrintWindow` so occluded windows capture their own contents; Linux captures the visible screen rectangle.
 
 ## Safety and compatibility
 

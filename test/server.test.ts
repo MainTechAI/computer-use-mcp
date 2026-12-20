@@ -480,6 +480,35 @@ describe("Computer Use MCP server", () => {
     await client.close();
   });
 
+  it("filters computer_windows action=list by processName, title, and windowId", async () => {
+    const { client } = await setupTestPair();
+    const list = async (args: Record<string, unknown>) => {
+      const res = await client.callTool({
+        name: "computer_windows",
+        arguments: { action: "list", ...args },
+      });
+      expect(res.isError).toBeFalsy();
+      return JSON.parse((res.content as Array<{ text: string }>)[0].text);
+    };
+
+    const all = await list({});
+    expect(all.count).toBe(2);
+    expect(all.totalCount).toBeUndefined();
+
+    const byProc = await list({ processName: "notepad.exe" });
+    expect(byProc.count).toBe(1);
+    expect(byProc.totalCount).toBe(2);
+    expect(byProc.windows[0].id).toBe("101");
+
+    const byTitle = await list({ title: "notes.txt" });
+    expect(byTitle.count).toBe(1);
+    expect(byTitle.windows[0].id).toBe("101");
+
+    const none = await list({ processName: "notepad", title: "Vault" });
+    expect(none.count).toBe(0);
+    expect(none.totalCount).toBe(2);
+  });
+
   it("reads and writes system clipboard", async () => {
     const { client } = await setupTestPair();
     await client.callTool({

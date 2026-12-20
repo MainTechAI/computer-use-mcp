@@ -132,27 +132,43 @@ async function resolveVirtualBounds(
   return status.virtualBounds;
 }
 
+function matchesProcessName(processName: string, needle: string): boolean {
+  const hay = processName.toLowerCase();
+  const q = needle.toLowerCase();
+  if (hay.includes(q)) return true;
+  if (q.endsWith(".exe") && q.length > 4) {
+    return hay.includes(q.slice(0, -4));
+  }
+  return false;
+}
+
+function matchesWindowFilters(
+  w: WindowInfo,
+  query: { windowId?: string; title?: string; processName?: string },
+): boolean {
+  const idNeedle = query.windowId?.trim();
+  const titleNeedle = query.title?.trim().toLowerCase();
+  const procNeedle = query.processName?.trim();
+  const idOk = !idNeedle || w.id === idNeedle;
+  const titleOk = !titleNeedle || w.title.toLowerCase().includes(titleNeedle);
+  const procOk = !procNeedle || matchesProcessName(w.processName, procNeedle);
+  return idOk && titleOk && procOk;
+}
+
 async function findMatchingWindow(
   driver: DesktopDriver,
   query: { windowId?: string; title?: string; processName?: string },
 ): Promise<WindowInfo> {
   const windows = await driver.listWindows();
   if (query.windowId) {
-    const exact = windows.find((w) => w.id === query.windowId);
+    const exact = windows.find((w) => matchesWindowFilters(w, query));
     if (!exact) {
       throw new Error(`No visible window found with windowId="${query.windowId}".`);
     }
     return exact;
   }
 
-  const titleNeedle = query.title?.trim().toLowerCase();
-  const procNeedle = query.processName?.trim().toLowerCase();
-
-  const match = windows.find((w) => {
-    const titleOk = !titleNeedle || w.title.toLowerCase().includes(titleNeedle);
-    const procOk = !procNeedle || w.processName.toLowerCase().includes(procNeedle);
-    return titleOk && procOk;
-  });
+  const match = windows.find((w) => matchesWindowFilters(w, query));
 
   if (!match) {
     throw new Error(
@@ -908,12 +924,28 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
       try {
         switch (args.action) {
           case "list": {
-            const windows = await driver.listWindows();
+            const allWindows = await driver.listWindows();
+            const hasFilter = Boolean(
+              args.windowId?.trim() || args.title?.trim() || args.processName?.trim(),
+            );
+            const windows = hasFilter
+              ? allWindows.filter((w) =>
+                  matchesWindowFilters(w, {
+                    windowId: args.windowId,
+                    title: args.title,
+                    processName: args.processName,
+                  }),
+                )
+              : allWindows;
+            const payload: Record<string, unknown> = { count: windows.length, windows };
+            if (hasFilter) {
+              payload.totalCount = allWindows.length;
+            }
             return {
               content: [
                 {
                   type: "text",
-                  text: JSON.stringify({ count: windows.length, windows }, null, 2),
+                  text: JSON.stringify(payload, null, 2),
                 },
               ],
             };

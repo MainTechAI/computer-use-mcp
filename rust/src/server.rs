@@ -34,6 +34,36 @@ fn required<'a>(a: &'a V, k: &str) -> Result<&'a str> {
         .filter(|v| !v.trim().is_empty())
         .with_context(|| format!("Missing {k}"))
 }
+fn non_empty(v: &V) -> Option<&str> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+fn contains_ci(field: &V, needle: &str) -> bool {
+    field
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase()
+        .contains(&needle.to_lowercase())
+}
+fn matches_process(field: &V, needle: &str) -> bool {
+    let haystack = field.as_str().unwrap_or_default().to_lowercase();
+    let lower = needle.to_lowercase();
+    haystack.contains(&lower)
+        || lower
+            .strip_suffix(".exe")
+            .is_some_and(|stem| !stem.is_empty() && haystack.contains(stem))
+}
+fn window_filters(a: &V) -> (Option<&str>, Option<&str>, Option<&str>) {
+    (
+        non_empty(&a["windowId"]),
+        non_empty(&a["title"]).or_else(|| non_empty(&a["windowTitle"])),
+        non_empty(&a["processName"]),
+    )
+}
+fn matches_window(w: &V, id: Option<&str>, title: Option<&str>, process: Option<&str>) -> bool {
+    id.is_none_or(|id| w["id"] == id)
+        && title.is_none_or(|q| contains_ci(&w["title"], q))
+        && process.is_none_or(|q| matches_process(&w["processName"], q))
+}
 
 impl<D: Driver> Session<D> {
     pub fn new(driver: D, policy: Policy) -> Self {
@@ -50,18 +80,7 @@ impl<D: Driver> Session<D> {
     }
 
     fn find(&mut self, a: &V) -> Result<V> {
-        let id = a["windowId"].as_str().map(str::trim);
-        let title = a["title"].as_str().or_else(|| a["windowTitle"].as_str());
-        let process = a["processName"].as_str();
-        let contains = |s: &V, q: Option<&str>| {
-            q.is_none_or(|q| {
-                !q.trim().is_empty()
-                    && s.as_str()
-                        .unwrap_or_default()
-                        .to_lowercase()
-                        .contains(&q.to_lowercase())
-            })
-        };
+        let (id, title, process) = window_filters(a);
         ensure!(
             id.is_some() || title.is_some() || process.is_some(),
             "Specify windowId, title or processName"
@@ -71,14 +90,23 @@ impl<D: Driver> Session<D> {
             .as_array_mut()
             .context("No windows")?
             .iter_mut()
-            .find(|w| {
-                if let Some(id) = id {
-                    w["id"] == id
-                } else {
-                    contains(&w["title"], title) && contains(&w["processName"], process)
+            .find(|w| matches_window(w, id, title, process))
+            .with_context(|| {
+                let mut parts = vec![];
+                if let Some(v) = id {
+                    parts.push(format!("windowId={v:?}"));
                 }
-            })
-            .context("No matching window")?;
+                if let Some(v) = title {
+                    parts.push(format!("title={v:?}"));
+                }
+                if let Some(v) = process {
+                    parts.push(format!("processName={v:?}"));
+                }
+                format!(
+                    "No matching window ({}). Call computer_windows with action=\"list\" to see open windows.",
+                    parts.join(", ")
+                )
+            })?;
         self.policy.target(w)?;
         Ok(w.take())
     }
@@ -103,6 +131,7 @@ impl<D: Driver> Session<D> {
             a,
             json!({"maxWidth":self.policy.width,"format":"jpeg","quality":85,"showCursor":true}),
         );
+        let mut target_window = None;
         if ["windowId", "windowTitle", "processName"]
             .iter()
             .any(|k| a.get(*k).is_some())
@@ -112,9 +141,14 @@ impl<D: Driver> Session<D> {
             p["pid"] = w["pid"].clone();
             #[cfg(target_os = "linux")]
             {
-                ensure!(w["isMinimized"] == false, "Window unavailable");
+                ensure!(
+                    w["isMinimized"] == false,
+                    "Cannot capture minimized window '{}'. Restore it first.",
+                    w["title"].as_str().unwrap_or("")
+                );
                 p["region"] = w["bounds"].clone();
             }
+            target_window = Some(w);
         }
         #[cfg(target_os = "linux")]
         if p["display"] == "all" && p["region"].is_null() {
@@ -129,6 +163,9 @@ impl<D: Driver> Session<D> {
             "activeWindow":shot["activeWindow"],
             "coordinateHint":"Use image coordinates by default, or coordSpace=screen for physical pixels."}),
         );
+        if let Some(w) = target_window {
+            meta["targetWindow"] = w;
+        }
         meta["capture"]["mimeType"] = shot["mimeType"].clone();
         if a["includeWindows"] == true {
             meta["windows"] = self.read("listWindows")?["windows"].take();
@@ -149,6 +186,13 @@ impl<D: Driver> Session<D> {
         match op {
             "list" => {
                 let mut list = self.read("listWindows")?;
+                let (id, title, process) = window_filters(a);
+                let filtered = id.is_some() || title.is_some() || process.is_some();
+                let total = list["windows"].as_array().map(Vec::len).unwrap_or_default();
+                if filtered && let Some(windows) = list["windows"].as_array_mut() {
+                    windows.retain(|w| matches_window(w, id, title, process));
+                    list["totalCount"] = total.into();
+                }
                 list["count"] = list["windows"]
                     .as_array()
                     .map(Vec::len)
