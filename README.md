@@ -2,6 +2,8 @@
 
 # Computer Use MCP for T3 Code
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/maintechai)
+
 A **local native Computer Use MCP server** for [T3 Code](https://github.com/pingdotgg/t3code) giving every coding agent in T3 Code (**Claude, Codex, Antigravity, OpenCode, Grok Build, Kiro**) full DPI-aware desktop control — **mouse movement, clicks, drags, scrolling, Unicode keyboard input, shortcut chords, screenshots with cursor crosshair, high-res region zoom, window management, clipboard, and native UI Automation accessibility inspection** — with **zero C++ native build tools (`node-gyp`) required**.
 
 Works out of the box on **Windows 10/11**, **macOS**, and **Linux** (X11/Wayland).
