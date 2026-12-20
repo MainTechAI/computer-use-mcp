@@ -1270,6 +1270,185 @@ public static class T3ComputerUseNative
         };
     }
 
+    // Keep actual UIA objects, never replay a tree index or screen coordinate.
+    private static readonly Dictionary<string, AutomationElement> background =
+        new Dictionary<string, AutomationElement>();
+
+    private static string ControlKey(AutomationElement el)
+    {
+        var c = el.Current;
+        return string.Join(".", el.GetRuntimeId()) + ":" + c.ControlType.Id + ":" +
+            c.AutomationId.Length + ":" + c.AutomationId + ":" + c.Name;
+    }
+
+    private static bool CanUse(AutomationElement el, int pid)
+    {
+        var c = el.Current;
+        return c.ProcessId == pid && c.IsEnabled && !c.IsOffscreen && !c.IsPassword;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr wParam,
+        string lParam, uint flags, uint timeout, out IntPtr result);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsChild(IntPtr parent, IntPtr child);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hwnd, StringBuilder name, int size);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern IntPtr SendButtonMessage(IntPtr hwnd, uint msg, IntPtr wParam,
+        IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+
+    [DllImport("oleacc.dll")]
+    private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId,
+        ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible accessible);
+
+    private static bool PressBackgroundButton(AutomationElement target, IntPtr root)
+    {
+        var child = new IntPtr(target.Current.NativeWindowHandle);
+        if (!IsChild(root, child)) return false;
+        var name = new StringBuilder(256);
+        GetClassNameW(child, name, name.Capacity);
+        var cls = name.ToString().ToLowerInvariant();
+        if (cls != "button" && !cls.StartsWith("windowsforms10.button.")) return false;
+        // BM_CLICK simulates a mouse down which can activate the window. Deliver
+        // Space to this button's own window procedure instead of the input queue.
+        IntPtr result;
+        if (cls.StartsWith("windowsforms10.button."))
+        {
+            // Owner-drawn WinForms buttons implement their own MSAA action.
+            Accessibility.IAccessible accessible;
+            var iid = typeof(Accessibility.IAccessible).GUID;
+            if (AccessibleObjectFromWindow(child, 0xfffffffc, ref iid, out accessible) != 0 || accessible == null)
+                throw new InvalidOperationException("Button does not expose a background action.");
+            accessible.accDoDefaultAction(0);
+            return true;
+        }
+        var space = new IntPtr(0x20);
+        if (SendButtonMessage(child, 0x100, space, new IntPtr(0x390001), 2, 2000, out result) == IntPtr.Zero ||
+            SendButtonMessage(child, 0x101, space, new IntPtr(unchecked((int)0xc0390001)), 2, 2000, out result) == IntPtr.Zero)
+            throw new InvalidOperationException("Button action timed out. Inspect before retrying.");
+        return true;
+    }
+
+    private static void SetBackgroundValue(AutomationElement target, IntPtr root, string text)
+    {
+        var vp = (ValuePattern)target.GetCurrentPattern(ValuePattern.Pattern);
+        if (vp.Current.IsReadOnly || target.Current.IsPassword)
+            throw new InvalidOperationException("Protected or read-only field.");
+        // The standard Edit UIA provider calls SetFocus before setting a value.
+        // WM_SETTEXT updates just that specific Edit child without activating it.
+        var child = new IntPtr(target.Current.NativeWindowHandle);
+        var name = new StringBuilder(256);
+        GetClassNameW(child, name, name.Capacity);
+        var cls = name.ToString().ToLowerInvariant();
+        if (target.Current.ControlType == ControlType.Edit && IsChild(root, child) &&
+            (cls == "edit" || cls.StartsWith("windowsforms10.edit.") || cls.StartsWith("richedit")))
+        {
+            IntPtr result;
+            if ((GetWindowLongW(child, -16) & 0x820) != 0 ||
+                SendMessageTimeoutW(child, 0x000C, IntPtr.Zero, text, 2, 2000, out result) == IntPtr.Zero ||
+                result == IntPtr.Zero)
+                throw new InvalidOperationException("Background edit was refused or timed out.");
+            return;
+        }
+        vp.SetValue(text);
+    }
+
+    public static object Background(string id, int pid, string title, string action, string key, string text)
+    {
+        var hwnd = ParseHwnd(id);
+        var info = BuildWindowInfo(hwnd, GetForegroundWindow());
+        if (info == null || (int)info["pid"] != pid || (string)info["title"] != title ||
+            !IsWindowVisible(hwnd) || IsIconic(hwnd))
+            throw new InvalidOperationException("Background window changed. Inspect again.");
+        var root = AutomationElement.FromHandle(hwnd);
+        var walker = TreeWalker.ControlViewWalker;
+        if (action == "inspect")
+        {
+            background.Clear();
+            var controls = new List<Dictionary<string, object>>();
+            var queue = new Queue<AutomationElement>();
+            queue.Enqueue(root);
+            int visited = 0;
+            bool truncated = false;
+            while (queue.Count > 0 && controls.Count < 250)
+            {
+                var el = queue.Dequeue();
+                visited++;
+                try
+                {
+                    if (el.Current.IsPassword) continue;
+                    var child = walker.GetFirstChild(el);
+                    while (child != null)
+                    {
+                        if (visited + queue.Count >= 2500) { truncated = true; break; }
+                        queue.Enqueue(child);
+                        child = walker.GetNextSibling(child);
+                    }
+                    if (!CanUse(el, pid)) continue;
+                    var actions = new List<string>();
+                    object pattern;
+                    string value = null;
+                    if (el.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) actions.Add("invoke");
+                    if (el.TryGetCurrentPattern(TogglePattern.Pattern, out pattern))
+                    {
+                        actions.Add("toggle");
+                        value = ((TogglePattern)pattern).Current.ToggleState.ToString();
+                    }
+                    if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern))
+                    {
+                        actions.Add("select");
+                        value = ((SelectionItemPattern)pattern).Current.IsSelected.ToString();
+                    }
+                    if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
+                    {
+                        var vp = ((ValuePattern)pattern).Current;
+                        if (!vp.IsReadOnly) actions.Add("setValue");
+                        value = vp.Value;
+                    }
+                    if (actions.Count == 0) continue;
+                    string token = ControlKey(el);
+                    var c = el.Current;
+                    var item = new Dictionary<string, object> {
+                        { "key", token }, { "role", c.ControlType.ProgrammaticName.Replace("ControlType.", "") },
+                        { "name", string.IsNullOrEmpty(c.Name) ? c.AutomationId : c.Name }, { "actions", actions }
+                    };
+                    if (value != null) item["value"] = value.Substring(0, Math.Min(value.Length, 160));
+                    background[token] = el;
+                    controls.Add(item);
+                }
+                catch (ElementNotAvailableException) { }
+                catch (InvalidOperationException) { }
+            }
+            return new { controls = controls, truncated = truncated || queue.Count > 0 };
+        }
+
+        AutomationElement target;
+        if (!background.TryGetValue(key, out target) || !CanUse(target, pid) || ControlKey(target) != key)
+            throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
+        var parent = target;
+        for (int i = 0; i < 64 && parent != null && !Automation.Compare(root, parent); i++)
+            parent = walker.GetParent(parent);
+        if (parent == null || !Automation.Compare(root, parent))
+            throw new InvalidOperationException("Control no longer belongs to this window.");
+        switch (action)
+        {
+            case "invoke":
+                if (!PressBackgroundButton(target, hwnd)) ((InvokePattern)target.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+                break;
+            case "toggle":
+                if (!PressBackgroundButton(target, hwnd)) ((TogglePattern)target.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
+                break;
+            case "select": ((SelectionItemPattern)target.GetCurrentPattern(SelectionItemPattern.Pattern)).Select(); break;
+            case "setValue": SetBackgroundValue(target, hwnd, text); break;
+            default: throw new InvalidOperationException("Unsupported background action.");
+        }
+        return new { dispatched = true };
+    }
+
     // --- Clipboard ---
     public static string GetClipboardText()
     {
@@ -1300,6 +1479,7 @@ public static class T3ComputerUseNative
 Add-Type -TypeDefinition $nativeSource -ReferencedAssemblies @(
     'System.Drawing',
     'System.Windows.Forms',
+    'Accessibility',
     'UIAutomationClient',
     'UIAutomationTypes',
     'WindowsBase',
@@ -1525,6 +1705,9 @@ function Handle-Request($req) {
             $me = if ($null -ne $p.maxElements) { [int]$p.maxElements } else { 150 }
             $off = if ($null -ne $p.includeOffscreen) { [bool]$p.includeOffscreen } else { $false }
             return [T3ComputerUseNative]::GetUiTree($winId, $q, $roles, $md, $me, $off)
+        }
+        'background' {
+            return [T3ComputerUseNative]::Background([string]$p.window.id, [int]$p.window.pid, [string]$p.window.title, [string]$p.action, [string]$p.key, [string]$p.text)
         }
         'getClipboard' {
             return @{ text = [T3ComputerUseNative]::GetClipboardText() }

@@ -205,6 +205,28 @@ export interface LaunchAppOptions {
   args?: string[];
 }
 
+export type BackgroundAction = "invoke" | "setValue" | "toggle" | "select";
+
+export interface BackgroundControl {
+  key: string;
+  role: string;
+  name: string;
+  actions: BackgroundAction[];
+  value?: string;
+}
+
+export interface BackgroundRequest {
+  window: WindowInfo;
+  action: "inspect" | BackgroundAction;
+  key?: string;
+  text?: string;
+}
+
+export interface BackgroundResult {
+  controls?: BackgroundControl[];
+  truncated?: boolean;
+}
+
 export interface DesktopDriver {
   readonly platform: PlatformName;
   readonly driverName: string;
@@ -238,6 +260,7 @@ export interface DesktopDriver {
   launchApp(options: LaunchAppOptions): Promise<{ pid: number | null; target: string }>;
 
   getUiTree(options?: UiTreeOptions): Promise<UiTreeResult>;
+  background(request: BackgroundRequest): Promise<BackgroundResult>;
 
   getClipboard(): Promise<string>;
   setClipboard(text: string): Promise<void>;

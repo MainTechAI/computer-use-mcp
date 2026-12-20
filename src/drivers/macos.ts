@@ -5,7 +5,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { computeScaledDimensions } from "../coordinates.js";
+import { backgroundHelper } from "./backgroundHelper.js";
 import type {
+  BackgroundRequest,
   DesktopDriver,
   DisplayInfo,
   DriverStatus,
@@ -553,6 +555,10 @@ print(String(data: data, encoding: .utf8)!)
       elements: [],
       truncated: false,
     };
+  }
+
+  background(request: BackgroundRequest) {
+    return backgroundHelper("macos", request);
   }
 
   async getClipboard(): Promise<string> {

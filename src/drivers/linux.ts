@@ -5,7 +5,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { computeScaledDimensions } from "../coordinates.js";
+import { backgroundHelper } from "./backgroundHelper.js";
 import type {
+  BackgroundRequest,
   DesktopDriver,
   DisplayInfo,
   DriverStatus,
@@ -360,10 +362,12 @@ export class LinuxDesktopDriver implements DesktopDriver {
     for (const line of stdout.split("\n")) {
       const m = /^(\S+)\s+(-?\d+)\s+(\d+)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+\S+\s+(.*)$/.exec(line.trim());
       if (!m) continue;
+      const pid = Number.parseInt(m[3], 10);
+      const exe = await fs.readlink("/proc/" + pid + "/exe").catch(() => "");
       windows.push({
         id: m[1],
-        pid: Number.parseInt(m[3], 10),
-        processName: "",
+        pid,
+        processName: path.basename(exe),
         title: m[8],
         bounds: {
           x: Number.parseInt(m[4], 10),
@@ -372,7 +376,7 @@ export class LinuxDesktopDriver implements DesktopDriver {
           height: Number.parseInt(m[7], 10),
         },
         isMinimized: false,
-        isFocused: active?.id === m[1],
+        isFocused: Number(active?.id) === Number(m[1]),
       });
     }
     return windows;
@@ -441,6 +445,12 @@ export class LinuxDesktopDriver implements DesktopDriver {
       elements: [],
       truncated: false,
     };
+  }
+
+  async background(request: BackgroundRequest) {
+    if (process.env.WAYLAND_DISPLAY) throw new Error("Background control needs an X11 session on Linux.");
+    if (!request.window.processName) throw new Error("Cannot verify the X11 window process.");
+    return backgroundHelper("linux", request);
   }
 
   async getClipboard(): Promise<string> {

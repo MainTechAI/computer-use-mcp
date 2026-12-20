@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_POLICY, type SafetyPolicyConfig } from "../src/policy.js";
 import { createComputerUseServer } from "../src/server.js";
 import type {
+  BackgroundRequest,
+  BackgroundResult,
   DesktopDriver,
   DisplayInfo,
   DriverStatus,
@@ -254,6 +256,15 @@ class MockDesktopDriver implements DesktopDriver {
     this.clipboard = text;
   }
 
+  async background(request: BackgroundRequest): Promise<BackgroundResult> {
+    this.events.push({ method: "background", args: request });
+    if (request.action !== "inspect") return {};
+    return { controls: [
+      { key: "private-button", name: "Apply", role: "Button", actions: ["invoke"] },
+      { key: "private-input", name: "Input", role: "Edit", actions: ["setValue"] },
+    ] };
+  }
+
   async dispose(): Promise<void> {}
 }
 
@@ -271,11 +282,12 @@ async function setupTestPair(policy?: Partial<SafetyPolicyConfig>) {
 }
 
 describe("Computer Use MCP server", () => {
-  it("exposes all 10 computer_* tools", async () => {
+  it("exposes all 11 computer_* tools", async () => {
     const { client } = await setupTestPair();
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
+      "computer_background",
       "computer_batch",
       "computer_clipboard",
       "computer_keyboard",
@@ -287,6 +299,58 @@ describe("Computer Use MCP server", () => {
       "computer_windows",
       "computer_zoom",
     ]);
+  });
+
+  it("dispatches background actions to a specific inactive window without global input", async () => {
+    const { client, driver } = await setupTestPair();
+    driver.windows.push({ ...driver.windows[0], id: "303", isFocused: false });
+    const call = (action: string, ref?: string, text?: string) =>
+      client.callTool({ name: "computer_background", arguments: { windowId: "303", action, ref, text } });
+    const response = await call("inspect");
+    const data = (response.content as Array<{ text: string }>)[0].text;
+    expect(data).not.toContain("private-");
+    const [button, field] = JSON.parse(data).controls;
+    expect((await call("invoke", button.ref)).isError).toBeFalsy();
+    expect((await call("setValue", field.ref, "")).isError).toBeFalsy();
+    expect(driver.events.map(e => e.method)).toEqual(["background", "background", "background"]);
+    expect(driver.events[2].args).toMatchObject({ window: { id: "303" }, key: "private-input", text: "" });
+    expect(driver.cursor).toEqual({ x: 400, y: 300 });
+    expect((await driver.getActiveWindow())?.id).toBe("101");
+    await client.close();
+  });
+
+  it("rejects stale, mismatched and unsupported background actions and enforces safety", async () => {
+    const { client, driver } = await setupTestPair({ failsafeCorner: true, allowedApps: ["notepad"] });
+    driver.windows.push({ ...driver.windows[0], id: "404", processName: "other", title: "Other" });
+    const call = (windowId: string, action: string, ref?: string, text?: string) =>
+      client.callTool({ name: "computer_background", arguments: { windowId, action, ref, text } });
+    for (const id of ["202", "404", "unknown", " "]) expect((await call(id, "inspect")).isError).toBe(true);
+    const inspect = async () => JSON.parse(((await call("101", "inspect")).content as Array<{ text: string }>)[0].text).controls;
+    const [old] = await inspect();
+    const [button, field] = await inspect();
+    expect((await call("101", "invoke", old.ref)).isError).toBe(true);
+    expect((await call("101", "toggle", button.ref)).isError).toBe(true);
+    expect((await call("101", "setValue", field.ref)).isError).toBe(true);
+    expect((await call("101", "invoke", button.ref, "ignored")).isError).toBe(true);
+    driver.cursor = { x: 0, y: 0 };
+    expect((await call("101", "invoke", button.ref)).isError).toBe(true);
+    driver.cursor = { x: 50, y: 50 };
+    driver.windows[0].pid++;
+    expect((await call("101", "invoke", button.ref)).isError).toBe(true);
+    expect(driver.events).toHaveLength(2);
+    await client.close();
+  });
+
+  it("validates dry runs without writing field contents or echoing text", async () => {
+    const { client, driver } = await setupTestPair({ dryRun: true });
+    const name = "computer_background";
+    const inspected = await client.callTool({ name, arguments: { windowId: "101", action: "inspect" } });
+    const ref = JSON.parse((inspected.content as Array<{ text: string }>)[0].text).controls[1].ref;
+    const response = await client.callTool({ name, arguments: { windowId: "101", action: "setValue", ref, text: "sample" } });
+    expect(JSON.stringify(response)).toContain("dryRun");
+    expect(JSON.stringify(response)).not.toContain("sample");
+    expect(driver.events).toHaveLength(1);
+    await client.close();
   });
 
   it("maps screenshot image coordinates accurately into physical mouse clicks and zoom crops", async () => {

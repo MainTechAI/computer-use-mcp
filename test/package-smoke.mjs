@@ -14,6 +14,8 @@ try {
   npm("install", "--ignore-scripts", "--prefix", dir, "--no-audit", join(dir, filename));
   const root = join(dir, "node_modules", "computer-use-mcp-t3-code");
   assert.ok(existsSync(join(root, "native/windows/worker.ps1")));
+  assert.ok(existsSync(join(root, "native/macos/background.swift")));
+  assert.ok(existsSync(join(root, "native/linux/background.py")));
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: [join(root, "dist/index.js")],
@@ -21,6 +23,7 @@ try {
   }));
   const { tools } = await client.listTools();
   assert.ok(tools.some(tool => tool.name === "computer_screenshot"));
+  assert.ok(tools.some(tool => tool.name === "computer_background"));
   const result = await client.callTool({ name: "computer_wait", arguments: { ms: 50, screenshotAfter: false } });
   assert.equal(result.isError ?? false, false);
   assert.equal(JSON.parse(result.content[0].text).waitedMs, 50);

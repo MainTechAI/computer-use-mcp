@@ -8,6 +8,7 @@ import {
   screenPointToImage,
 } from "./coordinates.js";
 import { parseKeyChord } from "./keys.js";
+import { registerBackgroundTool } from "./background.js";
 import {
   assertInputAllowed,
   assertTargetWindowAllowed,
@@ -218,6 +219,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
       instructions: [
         "Native desktop computer use for T3 Code (full DPI-aware mouse, keyboard, screenshot, zoom, window, clipboard, and accessibility control).",
         "Workflow: 1) Call computer_screenshot (or computer_status) first to see the desktop and establish the image coordinate space. 2) Use computer_mouse, computer_keyboard, or computer_batch with coordinates directly from that screenshot. 3) Use computer_zoom to inspect small text/icons at full native resolution. 4) Use computer_ui_tree to inspect structured native UI controls and exact centers.",
+        "Use computer_background with an explicit window ID for accessible controls without moving the real pointer. Never fall back to foreground input without permission.",
         "Safety: Never type passwords or operate password managers; ask the user to handle logins and sensitive confirmations.",
       ].join(" "),
     },
@@ -1162,5 +1164,6 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
     },
   );
 
+  registerBackgroundTool(server, driver, policy);
   return server;
 }

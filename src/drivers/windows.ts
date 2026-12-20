@@ -5,6 +5,8 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import type {
+  BackgroundRequest,
+  BackgroundResult,
   DesktopDriver,
   DisplayInfo,
   DriverStatus,
@@ -356,6 +358,10 @@ export class WindowsDesktopDriver implements DesktopDriver {
       elements: asArray(raw.elements),
       truncated: Boolean(raw.truncated),
     };
+  }
+
+  async background(request: BackgroundRequest): Promise<BackgroundResult> {
+    return this.call<BackgroundResult>("background", { ...request });
   }
 
   async getClipboard(): Promise<string> {
