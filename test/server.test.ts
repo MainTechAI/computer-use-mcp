@@ -509,6 +509,49 @@ describe("Computer Use MCP server", () => {
     expect(none.totalCount).toBe(2);
   });
 
+  it("filters and caps computer_background inspect by roles, query, and maxControls", async () => {
+    const { client, driver } = await setupTestPair();
+    driver.background = async () => ({
+      controls: [
+        { key: "k1", role: "Button", name: "Save", actions: ["invoke"] },
+        { key: "k2", role: "Edit", name: "Address Bar", value: "C:\\docs", actions: ["setValue"] },
+        { key: "k3", role: "Edit", name: "Search", value: "", actions: ["setValue"] },
+        { key: "k4", role: "ListItem", name: "notes.pdf", actions: ["invoke", "select"] },
+      ],
+      truncated: false,
+    });
+
+    const inspect = async (extra: Record<string, unknown>) => {
+      const res = await client.callTool({
+        name: "computer_background",
+        arguments: { windowId: "101", action: "inspect", ...extra },
+      });
+      expect(res.isError).toBeFalsy();
+      return JSON.parse((res.content as Array<{ text: string }>)[0].text);
+    };
+
+    const edits = await inspect({ roles: ["edit"] });
+    expect(edits.controls).toHaveLength(2);
+    expect(edits.totalControls).toBe(4);
+    expect(edits.truncated).toBe(false);
+
+    const byQuery = await inspect({ query: "docs" });
+    expect(byQuery.controls).toHaveLength(1);
+    expect(byQuery.controls[0].name).toBe("Address Bar");
+
+    const capped = await inspect({ roles: ["Edit"], maxControls: 1 });
+    expect(capped.controls).toHaveLength(1);
+    expect(capped.totalControls).toBe(4);
+    expect(capped.matchedControls).toBe(2);
+    expect(capped.truncated).toBe(true);
+
+    const bad = await client.callTool({
+      name: "computer_background",
+      arguments: { windowId: "101", action: "invoke", ref: "r1", query: "Save" },
+    });
+    expect(bad.isError).toBe(true);
+  });
+
   it("reads and writes system clipboard", async () => {
     const { client } = await setupTestPair();
     await client.callTool({

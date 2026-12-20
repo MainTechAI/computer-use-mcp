@@ -149,18 +149,12 @@ enum Target {
     Window {
         hwnd: HWND,
         bounds: V,
+        region: Option<V>,
         label: String,
     },
 }
 
 fn target(p: &V) -> Result<Target> {
-    if p["region"].is_object() {
-        return Ok(Target::Screen {
-            bounds: p["region"].clone(),
-            index: V::Null,
-            label: "region".into(),
-        });
-    }
     if let Some(id) = p["windowId"].as_str() {
         let h = id.parse::<isize>()? as HWND;
         ensure!(
@@ -181,10 +175,24 @@ fn target(p: &V) -> Result<Target> {
             unsafe { IsWindowVisible(h) } != 0,
             "Window '{title}' is not visible."
         );
+        let region = p["region"].is_object().then(|| p["region"].clone());
+        let label = if region.is_some() {
+            format!("window {id} region")
+        } else {
+            format!("window {id}")
+        };
         return Ok(Target::Window {
             hwnd: h,
             bounds: w["bounds"].clone(),
-            label: format!("window {id}"),
+            region,
+            label,
+        });
+    }
+    if p["region"].is_object() {
+        return Ok(Target::Screen {
+            bounds: p["region"].clone(),
+            index: V::Null,
+            label: "region".into(),
         });
     }
     if p["display"] == "all" {
@@ -272,6 +280,7 @@ pub(super) fn screenshot(p: &V) -> Result<V> {
         Target::Window {
             hwnd,
             bounds: b,
+            region,
             label,
         } => {
             let mut win_rect = RECT::default();
@@ -291,11 +300,29 @@ pub(super) fn screenshot(p: &V) -> Result<V> {
             let top = frame_y.max(win_rect.top);
             let right = frame_x.saturating_add(frame_w).min(win_rect.right);
             let bottom = frame_y.saturating_add(frame_h).min(win_rect.bottom);
-            let (x, y, w, h) = if right > left && bottom > top {
+            let (mut x, mut y, mut w, mut h) = if right > left && bottom > top {
                 (left, top, right - left, bottom - top)
             } else {
                 (win_rect.left, win_rect.top, win_w, win_h)
             };
+            if let Some(r) = region {
+                let rx = r["x"].as_i64().context("Missing region x")? as i32;
+                let ry = r["y"].as_i64().context("Missing region y")? as i32;
+                let rw = r["width"].as_i64().unwrap_or(0) as i32;
+                let rh = r["height"].as_i64().unwrap_or(0) as i32;
+                let zl = x.max(rx);
+                let zt = y.max(ry);
+                let zr = x.saturating_add(w).min(rx.saturating_add(rw));
+                let zb = y.saturating_add(h).min(ry.saturating_add(rh));
+                ensure!(
+                    zr > zl && zb > zt,
+                    "Zoom region is outside the target window"
+                );
+                x = zl;
+                y = zt;
+                w = zr - zl;
+                h = zb - zt;
+            }
             let crop = [x - win_rect.left, y - win_rect.top, w, h];
             let (iw, ih) = scaled_size(w, h, p);
             let pixels = surface.capture_window(hwnd, [win_w, win_h], crop, iw, ih)?;
@@ -306,9 +333,11 @@ pub(super) fn screenshot(p: &V) -> Result<V> {
     let mapping = json!({"originX":x,"originY":y,"sourceWidth":w,"sourceHeight":h,
         "imageWidth":iw,"imageHeight":ih,"scaleX":f64::from(w)/f64::from(iw),"scaleY":f64::from(h)/f64::from(ih),
         "displayIndex":index,"label":label,"capturedAt":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()});
-    let draw_cursor =
-        p["showCursor"] != false && target_hwnd.is_none_or(|hwnd| cursor_over_window(hwnd, &pt));
-    if draw_cursor && let Some(at) = crate::geometry::image_point(&pt, &mapping) {
+    let cursor_over_target = target_hwnd.is_none_or(|hwnd| cursor_over_window(hwnd, &pt));
+    if p["showCursor"] != false
+        && cursor_over_target
+        && let Some(at) = crate::geometry::image_point(&pt, &mapping)
+    {
         mark(
             pixels,
             iw,
@@ -338,7 +367,13 @@ pub(super) fn screenshot(p: &V) -> Result<V> {
                 .encode(pixels, iw as u16, ih as u16, jpeg_encoder::ColorType::Bgra)?;
             "image/jpeg"
         };
-    let mut shot = json!({"mapping":mapping,"cursor":pt,"activeWindow":active(),"mimeType":mime});
+    let mut shot = json!({
+        "mapping": mapping,
+        "cursor": pt,
+        "cursorOverTarget": cursor_over_target,
+        "activeWindow": active(),
+        "mimeType": mime
+    });
     shot["base64"] = V::String(STANDARD.encode(out));
     Ok(shot)
 }
