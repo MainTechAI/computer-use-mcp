@@ -32,6 +32,15 @@ afterEach(async () => {
 });
 
 describe("agentDocs", () => {
+  it("updates the former registration name in place without duplicating managed instructions", () => {
+    const old = "# My rules\n\n" + MARKER_START + "\n- **Server name:** `computer-use`\n" + MARKER_END + "\n";
+    const updated = upsertManagedBlock(old, buildInstructionBlock());
+    expect(updated).toContain("# My rules");
+    expect(updated).toContain("- **Server name:** `desktop-control`");
+    expect(updated).not.toContain("`computer-use`");
+    expect(updated.split(MARKER_START)).toHaveLength(2);
+  });
+
   it("upserts and removes managed blocks while preserving existing user instructions", () => {
     const existing = "# My Custom Rules\n\nAlways write tests.\n";
     const block = buildInstructionBlock();
@@ -87,7 +96,9 @@ describe("agentDocs", () => {
 
     const claudeContent = await fs.readFile(claudeMd, "utf8");
     expect(claudeContent).toContain("# Existing Claude Rules");
-    expect(claudeContent).toContain("## Local Computer Use MCP (`computer-use`)");
+    expect(claudeContent).toContain("## Local Computer Use MCP (`desktop-control`)");
+    const skill = await fs.readFile(path.join(fakeHome, ".claude", "skills", "computer-use", "SKILL.md"), "utf8");
+    expect(skill).toContain("**`desktop-control`** MCP server");
     expect(claudeContent).toContain('Memory updates ("Remember that")');
     expect(claudeContent).toContain("ask the user where to save it");
 

@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DrainingTransport } from "./stdio.js";
 import { probe } from "./probe.js";
+import { T3_SERVER_NAME } from "./registration.js";
 
 import {
   installAgentDocs,
@@ -22,8 +23,8 @@ Usage:
   computer-use-mcp-t3-code --probe                Verify stdio tool discovery and native status without a screenshot
   computer-use-mcp-t3-code --check                Run native driver diagnostics + self-test screenshot
   computer-use-mcp-t3-code --print-t3-config      Print T3 Code ~/.t3/userdata/settings.json snippet
-  computer-use-mcp-t3-code --install-agent-docs   Install computer-use instructions & SKILL.md into Claude, Codex, and Antigravity
-  computer-use-mcp-t3-code --uninstall-agent-docs Remove managed computer-use instructions & SKILL.md cleanly
+  computer-use-mcp-t3-code --install-agent-docs   Install ${T3_SERVER_NAME} instructions & SKILL.md into Claude, Codex, and Antigravity
+  computer-use-mcp-t3-code --uninstall-agent-docs Remove managed ${T3_SERVER_NAME} instructions & SKILL.md cleanly
   computer-use-mcp-t3-code --version              Print version
   computer-use-mcp-t3-code --help                 Print help
 
@@ -63,7 +64,7 @@ function printT3Config(): void {
   const entryPath = path.resolve(fileURLToPath(import.meta.url));
   const snippet = {
     mcpServers: {
-      "computer-use": {
+      [T3_SERVER_NAME]: {
         command: process.execPath,
         args: [entryPath],
         env: {

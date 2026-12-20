@@ -16,11 +16,13 @@ try {
   assert.ok(existsSync(join(root, "native/windows/worker.ps1")));
   assert.ok(existsSync(join(root, "native/macos/background.swift")));
   assert.ok(existsSync(join(root, "native/linux/background.py")));
-  await client.connect(new StdioClientTransport({
-    command: process.execPath,
-    args: [join(root, "dist/index.js")],
-    cwd: dir,
-  }));
+  const { mcpServers } = JSON.parse(execFileSync(process.execPath, [
+    join(root, "dist/index.js"), "--print-t3-config",
+  ], { encoding: "utf8", cwd: dir }));
+  assert.deepEqual(Object.keys(mcpServers), ["desktop-control"]);
+  const registration = mcpServers["desktop-control"];
+  assert.equal(registration.env.COMPUTER_USE_FAILSAFE_CORNER, "true");
+  await client.connect(new StdioClientTransport({ ...registration, cwd: dir }));
   const { tools } = await client.listTools();
   assert.ok(tools.some(tool => tool.name === "computer_screenshot"));
   assert.ok(tools.some(tool => tool.name === "computer_background"));

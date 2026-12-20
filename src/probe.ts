@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { T3_SERVER_NAME } from "./registration.js";
 
 export async function probe(entry: string) {
   const client = new Client({ name: "computer-use-diagnostics", version: "1" });
@@ -18,7 +19,7 @@ export async function probe(entry: string) {
       server: client.getServerVersion(),
       tools: tools.map(tool => tool.name),
       nativeStatus: "ready",
-      next: "This checks a new local connection. If your agent lacks these tools, check computer-use is enabled for its provider and reconnect the session.",
+      next: `This checks a new local connection. If your agent lacks these tools, check that ${T3_SERVER_NAME} is enabled for its provider and reconnect the session.`,
     };
   } finally {
     await client.close();

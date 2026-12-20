@@ -51,7 +51,7 @@ npm run doctor
 # Print ready-to-paste T3 Code settings.json snippet
 node dist/index.js --print-t3-config
 
-# Install computer-use instructions & SKILL.md across Claude Code, Codex, and Antigravity
+# Install desktop-control instructions & SKILL.md across Claude Code, Codex, and Antigravity
 npm run install-agent-docs
 ```
 
@@ -59,7 +59,7 @@ npm run install-agent-docs
 
 ## Share Instructions & Skill Across All Providers (Claude, Codex, Antigravity)
 
-While T3 Code exposes `computer-use` automatically via MCP tool discovery, you can also install a managed instruction block and `computer-use` `SKILL.md` into your global agent config files with one idempotent command:
+T3 Code exposes the `desktop-control` server through MCP tool discovery. The optional installer also adds instructions and a skill to your agent config files. The skill keeps its existing `computer-use` directory so upgrades update it in place.
 
 ```bash
 # Install into Claude (~/.claude), Codex (~/.codex), and Antigravity (~/.gemini)
@@ -74,7 +74,7 @@ node dist/index.js --install-agent-docs --targets=all --project-dir=/path/to/rep
 # Preview without writing
 node dist/index.js --install-agent-docs --dry-run
 
-# Cleanly remove only the managed computer-use blocks and skills (preserves all other user rules)
+# Remove only the managed instructions and skills, preserving other rules
 npm run uninstall-agent-docs
 ```
 
@@ -84,10 +84,14 @@ Managed sections are wrapped in `<!-- computer-use-mcp:start -->` / `<!-- comput
 
 ## Install in T3 Code
 
+Register this server as **`desktop-control`**. Claude Code can disable a custom server registered as `computer-use`.
+
+**Upgrading an existing installation?** Rename the old entry in **Settings → Tools** to `desktop-control`. Keep its command, arguments and environment variables. If you installed agent instructions, rerun the installer with the same targets after rebuilding. Reconnect your agent session. The `computer_*` tool names stay the same.
+
 ### Option 1: Via T3 Code Settings UI (Recommended)
 1. Open **T3 Code → Settings → Tools → Add MCP Server**.
 2. Set:
-   - **Name**: `computer-use`
+   - **Name**: `desktop-control`
    - **Command**: `node` (or full path to your `node` binary)
    - **Args**: `["C:/path/to/computer-use-mcp-t3-code/dist/index.js"]`
    - **Env** (optional):
@@ -97,7 +101,7 @@ Managed sections are wrapped in `<!-- computer-use-mcp:start -->` / `<!-- comput
 
 ### Option 2: Ask Your T3 Code Agent to Install It
 In any T3 Code thread, ask:
-> *"Register my local computer-use MCP server at `<abs-path>/dist/index.js` using `t3_mcp_server_update`."*
+> *"Use `t3_mcp_server_update` to register my local MCP server as `desktop-control` with command `node` and argument `<abs-path>/dist/index.js`."*
 
 ### Option 3: Edit `~/.t3/userdata/settings.json` Directly
 Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print the exact paths for your machine):
@@ -105,7 +109,7 @@ Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print t
 ```json
 {
   "mcpServers": {
-    "computer-use": {
+    "desktop-control": {
       "command": "node",
       "args": ["C:/Users/<you>/.t3/projects/computer-use-mcp-t3-code/dist/index.js"],
       "env": {
@@ -193,6 +197,6 @@ MIT
 
 ### When a thread cannot see desktop tools
 
-Run `node dist/index.js --probe` from the built project. It starts a fresh client, negotiates stdio, lists tools and requests native status without printing window titles. If this succeeds but an agent lacks tools, check that its provider has computer-use enabled and reconnect the session. A local probe cannot inspect an existing provider session.
+Run `node dist/index.js --probe` from the built project. It starts a fresh client, negotiates stdio, lists tools and requests native status without printing window titles. If this succeeds but an agent lacks tools, check that its provider has `desktop-control` enabled and reconnect the session. A local probe cannot inspect an existing provider session.
 
 For a transition, try `computer_wait({ untilText: "Save", ms: 3000, screenshotAfter: false })`. It checks accessible names within the original foreground window and returns a physical `screen` point when matched. On `matched: false`, inspect a fresh screenshot. A native accessibility call may outlast the polling deadline. Focus changes abort the wait.

@@ -22,11 +22,11 @@ Verify the `doctor` output shows `"ok": true`, `"dpiAware": true` (on Windows), 
 
 ### Register in T3 Code
 
-You can install it in **any of three ways**:
+Use `desktop-control` as the server name. If you registered this project as `computer-use`, [update the existing registration](../README.md#install-in-t3-code) to avoid a name conflict in Claude Code.
 
-1. **T3 Code UI**: Open **Settings → Tools → Add MCP Server**, enter name `computer-use`, command `node` (or absolute path to `node.exe`), and args `["<repo>/dist/index.js"]`.
-2. **T3 Code Agent Tool (`t3_mcp_server_update`)**: Ask an agent inside T3 Code to register it with `t3_mcp_server_update` (environment-wide or scoped to a single `projectId`).
-3. **Direct `~/.t3/userdata/settings.json` edit**: Run `node dist/index.js --print-t3-config` and paste the `computer-use` block into `mcpServers`.
+1. In **Settings → Tools → Add MCP Server**, enter the name `desktop-control`, command `node` (or absolute path to `node.exe`), and args `["<repo>/dist/index.js"]`.
+2. Ask a T3 Code agent to register `desktop-control` with `t3_mcp_server_update` for the environment or a single `projectId`.
+3. Run `node dist/index.js --print-t3-config` to generate the `desktop-control` entry for `mcpServers`.
 
 > **Important:** T3 Code reads `settings.json` immediately on save, and **new agent sessions** receive the MCP server when they start. Start a fresh thread after adding it to test live!
 
@@ -39,7 +39,7 @@ Once registered, open a new T3 Code thread and try:
 
 ### Sync Global Instructions & Skills Across Providers
 
-To make **Claude Code**, **Codex**, and **Antigravity** proactively aware of the `computer-use` MCP server in every workspace, run:
+To install instructions for the `desktop-control` MCP server across **Claude Code**, **Codex**, and **Antigravity**, run the following command.
 
 ```bash
 npm run install-agent-docs
