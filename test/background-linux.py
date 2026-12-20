@@ -54,6 +54,13 @@ def run(pid):
     assert int(before[0]) != int(window["id"], 0)
     controls = call()["controls"]
     assert all(c["name"] != "Protected" for c in controls)
+    page = call(offset=1, maxControls=1)
+    assert page["controls"] == controls[1:2]
+    assert page["matchedControls"] == len(controls)
+    assert [c["name"] for c in call(query="apply")["controls"]] == ["Apply"]
+    tree = call("tree")
+    assert not any(el["name"] == "Protected" for el in tree["elements"])
+    assert any(el["name"] == "Apply" and el["isEnabled"] for el in tree["elements"])
     for name, action in [("Input", "setValue"), ("Option", "toggle"), ("Apply", "invoke")]:
         target = next((c for c in controls if c["name"] == name), None)
         assert target and action in target["actions"], controls
@@ -61,6 +68,7 @@ def run(pid):
         assert state() == before
     final = call()["controls"]
     assert any(c["name"] == "Passed" for c in final), final
+    assert any(el["name"] == "Passed" for el in call("tree", query="passed")["elements"])
 
 
 if __name__ == "__main__":

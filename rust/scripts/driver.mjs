@@ -8,6 +8,7 @@ const send = data => process.stdout.write(JSON.stringify(data) + "\n");
 
 async function dispatch(method, params) {
   switch (method) {
+    case "windowAtPoint": return driver.windowAtPoint(params);
     case "listWindows": return { windows: await driver.listWindows() };
     case "getClipboard": return { text: await driver.getClipboard() };
     case "setClipboard": return driver.setClipboard(params.text);

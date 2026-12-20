@@ -1,6 +1,6 @@
 # Rust desktop-control server
 
-This optional stdio MCP server exposes all 11 tools from the [TypeScript server](../README.md). Rust handles request validation, safety checks, coordinate mapping, batches, waits, and the 60-second background control references. Requests run one at a time so a single session has one current screenshot and one current background inspection.
+This optional stdio MCP server exposes all 11 tools from the [TypeScript server](../README.md). Rust handles request validation, safety checks, coordinate mapping, batches, waits, and the 60-second background control references. Requests run one at a time so a single session has one current screenshot and independent background inspections for up to 16 windows.
 
 ## Build and try it
 
@@ -32,7 +32,9 @@ The first worker call includes worker startup. A worker timeout ends that worker
 
 Use `COMPUTER_USE_DRY_RUN=true` to exercise input paths without changing the desktop. Reads, including clipboard reads and screenshots, still access real data. The server also uses `COMPUTER_USE_FAILSAFE_CORNER`, `COMPUTER_USE_ALLOWED_APPS`, `COMPUTER_USE_BLOCKED_APPS`, `COMPUTER_USE_MAX_BATCH_STEPS` and `COMPUTER_USE_MAX_WIDTH`. The printed configuration enables the corner failsafe. The app lists govern actions and targeted reads. Full-display screenshots and window listings can contain sensitive data.
 
-The Rust server rejects unknown input fields and requires an identifiable active window for foreground input. Background actions require an exact window ID and an unexpired reference from the most recent inspection. They never fall back to foreground input. Never use these tools for credentials.
+The Rust server rejects unknown input fields and requires an identifiable active window for foreground input. Background actions require an exact window ID and an unexpired reference from the most recent page for that window. They never fall back to foreground input. Never use these tools for credentials.
+
+See the [agent workflow examples](../README.md#background-control) for native filtering, pagination, action verification, window-aware waits, tree diffs and structured errors. A window image is checked against its current bounds and the window under the requested point before mouse dispatch. On Windows this uses Win32 hit testing. An unpositioned button release remains available.
 
 ## Tests and measurements
 
@@ -48,6 +50,7 @@ node scripts/schema.mjs --check
 node scripts/smoke.mjs
 ```
 
+- On Windows, `node test/background-windows.mjs --rust` from the repository root runs two non-activating fixture windows and checks pagination beyond 250 controls, cross-window refs and verified actions. Omit `--rust` to test the TypeScript server.
 - The Rust tests use a simulated desktop. The SDK smoke test checks the actual executable and tool contract without desktop input.
 - After changing the TypeScript tools or key aliases, rebuild the TypeScript project, run `node scripts/schema.mjs` from this folder, and review the generated changes to `tools.json` and `keys.json`. Update the Rust handlers and tests for behavioral changes.
 - On a desktop you can inspect, `node scripts/smoke.mjs --desktop` also checks real desktop reads, PNG dimensions, and zoom. On Windows it checks worker startup.

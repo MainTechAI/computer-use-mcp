@@ -1,9 +1,14 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { BackgroundRequest, BackgroundResult } from "../types.js";
+import type { BackgroundRequest, BackgroundResult, UiTreeOptions, UiTreeResult, WindowInfo } from "../types.js";
 
 // Keep editable text out of command lines and environment variables.
-export function backgroundHelper(platform: "macos" | "linux", request: BackgroundRequest): Promise<BackgroundResult> {
+type Platform = "macos" | "linux";
+type TreeRequest = UiTreeOptions & { action: "tree"; window: WindowInfo };
+
+export function backgroundHelper(platform: Platform, request: BackgroundRequest): Promise<BackgroundResult>;
+export function backgroundHelper(platform: Platform, request: TreeRequest): Promise<UiTreeResult>;
+export function backgroundHelper(platform: Platform, request: BackgroundRequest | TreeRequest): Promise<BackgroundResult | UiTreeResult> {
   const mac = platform === "macos";
   const script = fileURLToPath(new URL(mac ? "../../native/macos/background.swift" : "../../native/linux/background.py", import.meta.url));
   return new Promise((resolve, reject) => {

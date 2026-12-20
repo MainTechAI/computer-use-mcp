@@ -59,7 +59,15 @@ var queue: [(AXUIElement, String)] = [(matches[0], "0")]
 var controls = [[String: Any]]()
 var next = 0
 var truncated = false
-while next < queue.count && controls.count < 250 {
+func normalized(_ text: String) -> String {
+    text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+}
+let query = normalized(request["query"] as? String ?? "")
+let roles = Set((request["roles"] as? [String] ?? []).map(normalized).filter { !$0.isEmpty })
+let offset = request["offset"] as? Int ?? 0
+let limit = request["maxControls"] as? Int ?? 250
+var total = 0, matched = 0
+while next < queue.count {
     let (el, path) = queue[next]
     next += 1
     var owner: pid_t = 0
@@ -68,10 +76,31 @@ while next < queue.count && controls.count < 250 {
           attribute(el, "AXSubrole") as? String != "AXSecureTextField",
           attribute(el, "AXProtectedContent") as? Bool != true,
           attribute(el, "AXHidden") as? Bool != true else { continue }
-    let children = attribute(el, "AXChildren") as? [AXUIElement] ?? []
+    let depth = path.filter { $0 == "." }.count
+    let descend = action != "tree" || depth < (request["maxDepth"] as? Int ?? 6)
+    let children = descend ? (attribute(el, "AXChildren") as? [AXUIElement] ?? []) : []
     for (i, child) in children.enumerated() {
         if queue.count >= 2500 { truncated = true; break }
         queue.append((child, path + "." + String(i)))
+    }
+    if action == "tree" {
+        if !roles.isEmpty && !roles.contains(role.lowercased()) { continue }
+        guard let box = frame(el), !box.isEmpty, !box.isInfinite else { continue }
+        let offscreen = !rect.intersects(box)
+        if offscreen && (request["includeOffscreen"] as? Bool) != true { continue }
+        let labels = ["AXTitle", "AXDescription", "AXPlaceholderValue", "AXIdentifier"].compactMap {
+            attribute(el, $0) as? String
+        }
+        let text = role == "AXStaticText" ? (attribute(el, "AXValue") as? String ?? "") : ""
+        let name = labels.first(where: { !$0.isEmpty }) ?? text
+        if !query.isEmpty && !role.lowercased().contains(query) && !name.lowercased().contains(query) { continue }
+        if controls.count >= (request["maxElements"] as? Int ?? 150) { truncated = true; break }
+        let enabled = attribute(el, "AXEnabled") as? Bool ?? (role == "AXStaticText")
+        controls.append(["ref": controls.count + 1, "depth": depth, "role": role, "name": name,
+                         "isEnabled": enabled, "isOffscreen": offscreen,
+                         "bounds": ["x": box.minX, "y": box.minY, "width": box.width, "height": box.height],
+                         "center": ["x": box.midX.rounded(), "y": box.midY.rounded()]])
+        continue
     }
     guard attribute(el, "AXEnabled") as? Bool == true else { continue }
     var actions = [String]()
@@ -95,7 +124,12 @@ while next < queue.count && controls.count < 250 {
         var item: [String: Any] = ["role": role, "name": name, "key": key, "actions": actions]
         if let value = attribute(el, "AXValue") as? String { item["value"] = String(value.prefix(160)) }
         else if let value = attribute(el, "AXValue") as? NSNumber { item["value"] = value.stringValue }
-        controls.append(item)
+        total += 1
+        if !roles.isEmpty && !roles.contains(role.lowercased()) { continue }
+        let fields = [role, name, item["value"] as? String ?? ""]
+        if !query.isEmpty && !fields.contains(where: { $0.lowercased().contains(query) }) { continue }
+        matched += 1
+        if matched > offset && matched <= offset + limit { controls.append(item) }
     } else if key == request["key"] as? String && actions.contains(action) {
         let status: AXError
         if action == "setValue", let text = request["text"] as? String {
@@ -107,5 +141,6 @@ while next < queue.count && controls.count < 250 {
         emit(["dispatched": true])
     }
 }
+if action == "tree" { emit(["window": window, "elements": controls, "truncated": truncated]) }
 guard action == "inspect" else { fail("Stale or unavailable AX control. Inspect again.") }
-emit(["controls": controls, "truncated": truncated || next < queue.count])
+emit(["controls": controls, "truncated": truncated, "totalControls": total, "matchedControls": matched])

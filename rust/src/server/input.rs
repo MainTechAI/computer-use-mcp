@@ -170,6 +170,30 @@ impl<D: Driver> Session<D> {
             _ => bail!("Unsupported mouse action"),
         };
         let cursor = self.check_input()?;
+        // Never translate a window image into input for a covering window.
+        // Leave an unpositioned button release available even after focus changes.
+        if a["coordSpace"] != "screen"
+            && (op != "up" || dest.is_some())
+            && let Some(old) = self.capture_window.clone()
+        {
+            let current = self.find(&json!({"windowId":old["id"]}))?;
+            ensure!(
+                same_frame(&old, &current),
+                "Captured window moved or resized. Take a new screenshot."
+            );
+            let point = dest.as_ref().unwrap_or(&cursor);
+            for pt in detail
+                .pointer("/from")
+                .into_iter()
+                .chain(std::iter::once(point))
+            {
+                let hit = self.driver.call("windowAtPoint", pt)?;
+                ensure!(
+                    hit["id"] == old["id"],
+                    "Captured window is occluded or unavailable at this point. Use computer_background or take a new screenshot."
+                );
+            }
+        }
         detail["cursor"] = if self.policy.dry {
             dest.unwrap_or(cursor)
         } else {

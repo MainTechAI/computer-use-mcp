@@ -12,7 +12,16 @@ pub struct Session<D> {
     policy: Policy,
     capture: V,
     capture_window: Option<V>,
-    snapshot: Option<background::Snapshot>,
+    snapshots: std::collections::HashMap<String, background::Snapshot>,
+    trees: std::collections::VecDeque<(V, Vec<String>)>,
+}
+
+fn same_window(a: &V, b: &V) -> bool {
+    ["id", "pid", "processName"].iter().all(|k| a[*k] == b[*k])
+}
+
+fn same_frame(a: &V, b: &V) -> bool {
+    same_window(a, b) && a["bounds"] == b["bounds"] && b["isMinimized"] == false
 }
 
 pub fn message(text: String) -> V {
@@ -73,7 +82,8 @@ impl<D: Driver> Session<D> {
             policy,
             capture: V::Null,
             capture_window: None,
-            snapshot: None,
+            snapshots: Default::default(),
+            trees: Default::default(),
         }
     }
 
@@ -128,7 +138,7 @@ impl<D: Driver> Session<D> {
         Ok(c)
     }
 
-    fn screenshot(&mut self, a: &V, extra: V) -> Result<V> {
+    fn screenshot(&mut self, a: &V, extra: V, expected: Option<&V>) -> Result<V> {
         let mut p = defaults(
             a,
             json!({"maxWidth":self.policy.width,"format":"jpeg","quality":85,"showCursor":true}),
@@ -139,6 +149,22 @@ impl<D: Driver> Session<D> {
             .any(|k| a.get(*k).is_some())
         {
             let w = self.find(a)?;
+            if let Some(old) = expected {
+                ensure!(
+                    same_window(old, &w),
+                    "Window changed. List windows and capture again."
+                );
+                ensure!(
+                    w["isMinimized"] == false,
+                    "Window minimized. Restore it first."
+                );
+                if p["region"].is_object() {
+                    ensure!(
+                        same_frame(old, &w),
+                        "Captured window moved or resized. Take a new screenshot."
+                    );
+                }
+            }
             p["windowId"] = w["id"].clone();
             p["pid"] = w["pid"].clone();
             #[cfg(target_os = "linux")]
@@ -262,6 +288,7 @@ impl<D: Driver> Session<D> {
     }
 
     pub fn call(&mut self, name: &str, a: &V) -> Result<V> {
+        let mut wait_target = None;
         let mut result = match name {
             "computer_status" => {
                 let mut status = self.read("getStatus")?;
@@ -269,7 +296,7 @@ impl<D: Driver> Session<D> {
                 status["lastCapture"] = self.capture.clone();
                 status
             }
-            "computer_screenshot" => return self.screenshot(a, json!({})),
+            "computer_screenshot" => return self.screenshot(a, json!({}), None),
             "computer_zoom" => {
                 let bounds = self.read("getStatus")?;
                 let region = geometry::zoom(a, &self.capture, &bounds["virtualBounds"])?;
@@ -279,7 +306,8 @@ impl<D: Driver> Session<D> {
                 {
                     p["windowId"] = w["id"].clone();
                 }
-                return self.screenshot(&p, json!({}));
+                let expected = self.capture_window.clone();
+                return self.screenshot(&p, json!({}), expected.as_ref());
             }
             "computer_windows" => self.windows(a)?,
             "computer_background" => self.background(a)?,
@@ -287,7 +315,14 @@ impl<D: Driver> Session<D> {
             "computer_clipboard" => self.clipboard(a)?,
             "computer_keyboard" => self.keyboard(a)?,
             "computer_mouse" => self.mouse(a)?,
-            "computer_wait" => self.wait(a)?,
+            "computer_wait" => {
+                wait_target = if a["windowId"].is_string() {
+                    Some(self.find(a)?)
+                } else {
+                    self.capture_window.clone()
+                };
+                self.wait(a, wait_target.as_ref())?
+            }
             "computer_batch" => self.batch(a)?,
             _ => bail!("Unknown tool"),
         };
@@ -299,12 +334,14 @@ impl<D: Driver> Session<D> {
                 delay(a["afterDelayMs"].as_u64().unwrap_or(250));
             }
             let mut p = json!({});
-            if !self.capture["displayIndex"].is_null() {
+            if let Some(target) = &wait_target {
+                p["windowId"] = target["id"].clone();
+            } else if !self.capture["displayIndex"].is_null() {
                 p["display"] = self.capture["displayIndex"].clone();
             }
             let mut extra = json!({});
             extra[name.trim_start_matches("computer_")] = result.take();
-            return self.screenshot(&p, extra);
+            return self.screenshot(&p, extra, wait_target.as_ref());
         }
         Ok(message(result.to_string()))
     }

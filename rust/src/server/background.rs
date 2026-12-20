@@ -15,12 +15,22 @@ impl<D: Driver> Session<D> {
             (op == "setValue") == a["text"].is_string(),
             "Only setValue requires and accepts text"
         );
-        let has_inspect_filters =
-            !a["query"].is_null() || !a["roles"].is_null() || !a["maxControls"].is_null();
+        let has_inspect_filters = !a["query"].is_null()
+            || !a["roles"].is_null()
+            || !a["maxControls"].is_null()
+            || !a["offset"].is_null();
         ensure!(
             op == "inspect" || !has_inspect_filters,
-            "Only inspect accepts query, roles, or maxControls"
+            "Only inspect accepts query, roles, maxControls, or offset"
         );
+        let verify = a.get("verify");
+        if let Some(v) = verify {
+            ensure!(
+                op != "inspect" && non_empty(&v["untilText"]).is_some(),
+                "Only actions accept verify with non-empty untilText"
+            );
+        }
+        let window_id = required(a, "windowId")?.trim();
         if let Some(text) = a["text"].as_str() {
             ensure!(
                 !text.contains('\0') && text.encode_utf16().count() <= 16000,
@@ -43,7 +53,13 @@ impl<D: Driver> Session<D> {
         let mut p = json!({"window":target,"action":op});
         if op == "inspect" {
             ensure!(a["ref"].is_null(), "Inspect without a ref");
-            self.snapshot = None;
+            self.snapshots
+                .retain(|id, s| id != window_id && Instant::now() < s.expires);
+            for k in ["query", "roles", "maxControls", "offset"] {
+                if let Some(v) = a.get(k) {
+                    p[k] = v.clone();
+                }
+            }
             let response = self.driver.call("background", &p)?;
             let prefix = getrandom::u64().map_err(|_| anyhow::anyhow!("No system randomness"))?;
             let query = non_empty(&a["query"]).map(str::to_lowercase);
@@ -57,13 +73,20 @@ impl<D: Driver> Session<D> {
                 (!list.is_empty()).then_some(list)
             });
             let max_controls = a["maxControls"].as_u64().unwrap_or(250) as usize;
+            let offset = a["offset"].as_u64().unwrap_or_default() as usize;
+            let native_page = response["matchedControls"].is_u64();
             let raw_controls = response["controls"].as_array();
-            let total_controls = raw_controls.map(Vec::len).unwrap_or_default();
+            let total_controls = response["totalControls"]
+                .as_u64()
+                .unwrap_or_else(|| raw_controls.map(Vec::len).unwrap_or_default() as u64);
             let filtered = query.is_some() || roles.is_some();
             let matched: Vec<&V> = raw_controls
                 .into_iter()
                 .flatten()
                 .filter(|c| {
+                    if native_page {
+                        return true;
+                    }
                     let role_ok = roles.as_ref().is_none_or(|wanted| {
                         let role = c["role"].as_str().unwrap_or_default().to_lowercase();
                         wanted.iter().any(|r| r == &role)
@@ -78,11 +101,19 @@ impl<D: Driver> Session<D> {
                     role_ok && query_ok
                 })
                 .collect();
-            let matched_count = matched.len();
-            let capped = matched_count > max_controls;
+            let matched_count = response["matchedControls"]
+                .as_u64()
+                .map_or(matched.len(), |n| n as usize);
+            let capped = matched_count > offset + max_controls;
+            let skip = if native_page { 0 } else { offset };
             let mut refs = HashMap::new();
             let mut items = vec![];
-            for (i, c) in matched.into_iter().take(max_controls).enumerate() {
+            for (i, c) in matched
+                .into_iter()
+                .skip(skip)
+                .take(max_controls)
+                .enumerate()
+            {
                 let id = format!("{prefix:016x}-{}", i + 1);
                 let mut public =
                     json!({"ref":id,"name":c["name"],"role":c["role"],"actions":c["actions"]});
@@ -97,22 +128,40 @@ impl<D: Driver> Session<D> {
                 "controls": items,
                 "truncated": response["truncated"] == true || capped
             });
-            if filtered || capped {
+            if filtered || capped || offset > 0 {
                 out["totalControls"] = total_controls.into();
             }
-            if capped {
+            if capped || offset > 0 {
                 out["matchedControls"] = matched_count.into();
             }
-            self.snapshot = Some(Snapshot {
-                target,
-                refs,
-                expires: Instant::now() + Duration::from_secs(60),
-            });
+            if capped {
+                out["nextOffset"] = (offset + max_controls).into();
+            }
+            if response["truncated"] == true {
+                out["scanTruncated"] = true.into();
+            }
+            if self.snapshots.len() >= 16
+                && let Some(id) = self
+                    .snapshots
+                    .iter()
+                    .min_by_key(|(_, s)| s.expires)
+                    .map(|(id, _)| id.clone())
+            {
+                self.snapshots.remove(&id);
+            }
+            self.snapshots.insert(
+                window_id.to_owned(),
+                Snapshot {
+                    target,
+                    refs,
+                    expires: Instant::now() + Duration::from_secs(60),
+                },
+            );
             return Ok(out);
         }
 
         let id = required(a, "ref")?;
-        let snap = self.snapshot.as_ref().context(
+        let snap = self.snapshots.get(window_id).context(
             "No active background inspection. Call computer_background with action=\"inspect\" first.",
         )?;
         ensure!(
@@ -151,8 +200,26 @@ impl<D: Driver> Session<D> {
             .filter(|w| !before.is_null() && !w.is_null())
             .map(|w| w["id"] != before["id"]);
         let moved = self.read("getCursorPosition").ok().map(|pt| pt != cursor);
-        Ok(
-            json!({"windowId":target["id"],"ref":id,"action":op,"dispatched":true,"focusChanged":focus,"cursorChanged":moved}),
-        )
+        let mut result = json!({"windowId":target["id"],"ref":id,"action":op,"dispatched":true,"focusChanged":focus,"cursorChanged":moved});
+        // A failed observation must never turn a dispatched action into a retry.
+        if let Some(v) = verify {
+            match self.wait_for_text(
+                Some(&target),
+                v["untilText"].as_str().unwrap(),
+                v["timeoutMs"].as_u64().unwrap_or(3000),
+            ) {
+                Ok(check) => {
+                    result["verified"] = check["matched"].clone();
+                    result["timedOut"] = (check["matched"] != true).into();
+                    result["waitedMs"] = check["waitedMs"].clone();
+                }
+                Err(e) => {
+                    result["verified"] = false.into();
+                    result["timedOut"] = false.into();
+                    result["verificationError"] = crate::protocol::recovery(&e.to_string());
+                }
+            }
+        }
+        Ok(result)
     }
 }

@@ -217,9 +217,9 @@ class MockDesktopDriver implements DesktopDriver {
     return { pid: 4242, target: options.target };
   }
 
-  async getUiTree(_options?: UiTreeOptions): Promise<UiTreeResult> {
+  async getUiTree(options?: UiTreeOptions): Promise<UiTreeResult> {
     return {
-      window: this.windows[0],
+      window: this.windows.find(w => options?.windowId ? w.id === options.windowId : w.isFocused) ?? null,
       truncated: false,
       elements: [
         {
@@ -564,5 +564,79 @@ describe("Computer Use MCP server", () => {
     });
     const payload = JSON.parse((getRes.content as Array<{ text: string }>)[0].text);
     expect(payload.text).toBe("copied from T3");
+  });
+
+  it("pins waits, filters unrelated image coordinates and guards single and batch input", async () => {
+    const { client, driver } = await setupTestPair();
+    driver.windows.push({ ...driver.windows[0], id: "303", pid: 3, isFocused: false });
+    const call = (name: string, args: Record<string, unknown>) =>
+      client.callTool({ name: "computer_" + name, arguments: args });
+    const text = (result: Awaited<ReturnType<typeof call>>) => (result.content as Array<{text: string}>)[0].text;
+    const tree = vi.spyOn(driver, "getUiTree");
+    await call("screenshot", { windowId: "303" });
+    expect(text(await call("ui_tree", {}))).not.toContain("@img:");
+    const waited = JSON.parse(text(await call("wait", { ms: 50, untilText: "Save" })));
+    expect(waited.targetWindow.id).toBe("303");
+    expect(tree.mock.calls.at(-1)?.[0]?.windowId).toBe("303");
+    const hit = vi.fn(async () => ({ id: "101" }));
+    Object.assign(driver, { windowAtPoint: hit });
+    const click = { action: "click", x: 200, y: 200 };
+    expect((await call("mouse", click)).structuredContent).toMatchObject({ error: { code: "window_occluded" } });
+    expect((await call("batch", { steps: [click] })).isError).toBe(true);
+    expect(driver.events.every(e => e.method !== "mouseClick")).toBe(true);
+    hit.mockResolvedValue({ id: "303" });
+    expect((await call("mouse", click)).isError).toBeFalsy();
+    driver.windows[2].pid = 9;
+    expect((await call("mouse", click)).isError).toBe(true);
+    const explicit = JSON.parse(text(await call("wait", { ms: 50, windowId: "101" })));
+    expect(explicit.targetWindow.id).toBe("101");
+    await client.close();
+  });
+
+  it("scopes refs to each window and verifies without replaying on timeout or read failure", async () => {
+    const { client, driver } = await setupTestPair();
+    driver.windows.push({ ...driver.windows[0], id: "303", pid: 3, isFocused: false });
+    const call = async (args: Record<string, unknown>) => {
+      const result = await client.callTool({ name: "computer_background", arguments: args });
+      expect(result.isError).toBeFalsy();
+      return JSON.parse((result.content as Array<{text: string}>)[0].text);
+    };
+    const page = await call({ windowId: "303", action: "inspect", maxControls: 1 });
+    expect(page.nextOffset).toBe(1);
+    const second = await call({ windowId: "101", action: "inspect", offset: page.nextOffset, maxControls: 1 });
+    expect(second.controls[0].name).toBe("Input");
+    const op = { windowId: "303", action: "invoke", ref: page.controls[0].ref };
+    const tree = vi.spyOn(driver, "getUiTree");
+    expect(await call({ ...op, verify: { untilText: "Save" } })).toMatchObject({ dispatched: true, verified: true, timedOut: false });
+    expect(tree.mock.calls[0][0]?.windowId).toBe("303");
+    expect(await call({ ...op, verify: { untilText: "Password", timeoutMs: 50 } }))
+      .toMatchObject({ dispatched: true, verified: false, timedOut: true });
+    tree.mockRejectedValueOnce(new Error("worker unavailable"));
+    expect(await call({ ...op, verify: { untilText: "Save" } }))
+      .toMatchObject({ dispatched: true, verified: false, timedOut: false, verificationError: { code: "operation_failed" } });
+    expect(driver.events.filter(e => (e.args as BackgroundRequest).action === "invoke")).toHaveLength(3);
+    await client.close();
+  });
+
+  it("keeps diffs scoped to complete, redacted observations", async () => {
+    const { client, driver } = await setupTestPair();
+    const snapshot = await driver.getUiTree();
+    const tree = vi.spyOn(driver, "getUiTree").mockResolvedValue(snapshot);
+    const read = async (query?: string) => {
+      const result = await client.callTool({ name: "computer_ui_tree", arguments: { diff: true, query } });
+      return (result.content as Array<{text: string}>)[0].text;
+    };
+    snapshot.elements[1].value = "hidden-secret";
+    expect(await read()).not.toContain("hidden-secret");
+    expect(await read()).toContain("Changes (+0, -0)");
+    expect(await read("Save")).toContain("Full snapshot");
+    snapshot.elements[0].name = "Done";
+    const diff = await read();
+    expect(diff).toContain("Changes (+1, -1)");
+    expect(diff).not.toContain("hidden-secret");
+    tree.mockResolvedValueOnce({ ...snapshot, truncated: true });
+    expect(await read()).toContain("Full snapshot");
+    expect(await read()).toContain("Full snapshot");
+    await client.close();
   });
 });

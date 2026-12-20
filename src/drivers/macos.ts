@@ -444,6 +444,24 @@ CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(${code}), keyDown: false
     }
   }
 
+  async windowAtPoint(point: Point) {
+    // CGWindowList is front-to-back. Include floating windows and menus.
+    const id = await runSwift(`
+import Foundation
+import CoreGraphics
+let point = CGPoint(x: ${Math.round(point.x)}, y: ${Math.round(point.y)})
+let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+for w in list {
+    guard let b = w[kCGWindowBounds as String] as? [String: Any],
+          let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
+          rect.contains(point) else { continue }
+    print(w[kCGWindowNumber as String] as? Int ?? 0)
+    break
+}
+`);
+    return { id: id.trim() || null };
+  }
+
   async listWindows(): Promise<WindowInfo[]> {
     const out = await runSwift(`
 import Foundation
@@ -549,12 +567,11 @@ print(String(data: data, encoding: .utf8)!)
     return { pid: null, target: options.target };
   }
 
-  async getUiTree(_options?: UiTreeOptions): Promise<UiTreeResult> {
-    return {
-      window: await this.getActiveWindow(),
-      elements: [],
-      truncated: false,
-    };
+  async getUiTree(options: UiTreeOptions = {}): Promise<UiTreeResult> {
+    const window = (await this.listWindows()).find(w => options.windowId
+      ? w.id === options.windowId : w.isFocused);
+    if (!window) throw new Error("No visible window for accessibility inspection.");
+    return backgroundHelper("macos", { ...options, action: "tree", window });
   }
 
   background(request: BackgroundRequest) {

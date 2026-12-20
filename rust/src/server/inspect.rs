@@ -2,6 +2,38 @@ use super::*;
 use std::fmt::Write;
 use std::time::Instant;
 
+// Multiset subtraction preserves duplicate labels and ignores enumeration order.
+fn difference<'a>(lines: &'a [String], other: &[String]) -> Vec<&'a str> {
+    let mut counts = std::collections::HashMap::new();
+    for line in other {
+        *counts.entry(line.as_str()).or_insert(0usize) += 1;
+    }
+    lines
+        .iter()
+        .map(String::as_str)
+        .filter(|line| {
+            if let Some(n) = counts.get_mut(line)
+                && *n > 0
+            {
+                *n -= 1;
+                false
+            } else {
+                true
+            }
+        })
+        .collect()
+}
+
+fn check_observation(tree: &V, target: &V) -> Result<()> {
+    if let Some(window) = tree.get("window") {
+        ensure!(
+            window["id"] == target["id"] && window["pid"] == target["pid"],
+            "Window changed during accessibility inspection. List windows again."
+        );
+    }
+    Ok(())
+}
+
 impl<D: Driver> Session<D> {
     fn active_target(&mut self) -> Result<V> {
         let w = self.read("getActiveWindow")?;
@@ -24,7 +56,13 @@ impl<D: Driver> Session<D> {
             json!({"maxDepth":6,"maxElements":150,"includeOffscreen":false}),
         );
         p["windowId"] = target["id"].clone();
+        p.as_object_mut().unwrap().remove("diff");
         let tree = self.driver.call("getUiTree", &p)?;
+        check_observation(&tree, &target)?;
+        let compatible = self
+            .capture_window
+            .as_ref()
+            .is_none_or(|old| same_frame(old, &target));
         let els = tree["elements"].as_array().context("Missing UI elements")?;
         let mut out = format!(
             "Window: {} ({}, id={})\nElements ({}{}):\n",
@@ -38,7 +76,9 @@ impl<D: Driver> Session<D> {
                 ""
             }
         );
+        let mut lines = Vec::new();
         for el in els {
+            let mut out = String::new();
             let depth = el["depth"].as_u64().unwrap_or_default().min(6);
             write!(
                 out,
@@ -47,7 +87,8 @@ impl<D: Driver> Session<D> {
                 el["role"].as_str().unwrap_or("control")
             )?;
             if el["isPassword"] == true {
-                out.push_str(" (password)\n");
+                out.push_str(" (password)");
+                lines.push(out);
                 continue;
             }
             for (k, sep) in [("name", " "), ("value", " = "), ("automationId", " #")] {
@@ -63,32 +104,119 @@ impl<D: Driver> Session<D> {
             }
             let pt = &el["center"];
             write!(out, " @screen:{},{}", pt["x"], pt["y"])?;
-            if let Some(img) = geometry::image_point(pt, &self.capture) {
+            if compatible && let Some(img) = geometry::image_point(pt, &self.capture) {
                 write!(out, " @img:{},{}", img["x"], img["y"])?;
             }
-            out.push('\n');
+            lines.push(out);
+        }
+        // A removed row must never advertise coordinates from an unrelated capture.
+        let frame = if compatible && !self.capture.is_null() {
+            let c = &self.capture;
+            json!([
+                c["originX"],
+                c["originY"],
+                c["imageWidth"],
+                c["imageHeight"],
+                c["scaleX"],
+                c["scaleY"]
+            ])
+        } else {
+            V::Null
+        };
+        let key = json!([
+            target["pid"],
+            target["processName"],
+            target["title"],
+            p,
+            frame
+        ]);
+        let old = self
+            .trees
+            .iter()
+            .position(|(k, _)| *k == key)
+            .and_then(|i| self.trees.remove(i));
+        // Partial results cannot reliably indicate removals.
+        let complete = tree["truncated"] != true;
+        if a["diff"] == true
+            && complete
+            && let Some((_, previous)) = old
+        {
+            let added = difference(&lines, &previous);
+            let removed = difference(&previous, &lines);
+            writeln!(out, "Changes (+{}, -{}):", added.len(), removed.len())?;
+            for line in removed {
+                writeln!(out, "- {line}")?;
+            }
+            for line in added {
+                writeln!(out, "+ {line}")?;
+            }
+        } else {
+            if a["diff"] == true {
+                writeln!(
+                    out,
+                    "Full snapshot (no complete baseline or truncated result)"
+                )?;
+            }
+            out.push_str(&lines.join("\n"));
+        }
+        if complete {
+            self.trees.push_back((key, lines));
+            if self.trees.len() > 8 {
+                self.trees.pop_front();
+            }
         }
         Ok(message(out))
     }
 
-    pub(super) fn wait(&mut self, a: &V) -> Result<V> {
+    fn refresh_target(&mut self, w: &V) -> Result<V> {
+        let current = self.find(&json!({"windowId":w["id"]}))?;
+        ensure!(
+            same_window(w, &current),
+            "Window changed. List windows and capture again."
+        );
+        ensure!(
+            current["isMinimized"] == false,
+            "Window minimized. Restore it first."
+        );
+        Ok(current)
+    }
+
+    pub(super) fn wait(&mut self, a: &V, target: Option<&V>) -> Result<V> {
         let ms = a["ms"].as_u64().context("Missing duration")?;
-        let Some(query) = a["untilText"].as_str() else {
-            delay(ms);
-            return Ok(json!({"waitedMs":ms}));
-        };
+        if let Some(query) = a["untilText"].as_str() {
+            return self.wait_for_text(target, query, ms);
+        }
+        delay(ms);
+        let mut result = json!({"waitedMs":ms});
+        if let Some(w) = target {
+            self.refresh_target(w)?;
+            result["windowId"] = w["id"].clone();
+        }
+        Ok(result)
+    }
+
+    pub(super) fn wait_for_text(&mut self, target: Option<&V>, query: &str, ms: u64) -> Result<V> {
+        let query = query.trim();
+        ensure!(!query.is_empty(), "Expected non-empty untilText");
         self.driver.prepare()?;
         let start = Instant::now();
         let needle = query.to_lowercase();
-        let w = self.active_target()?;
+        let w = match target {
+            Some(w) => w.clone(),
+            None => self.active_target()?,
+        };
         let p = json!({"windowId":w["id"],"query":query,"maxElements":100});
         loop {
-            let active = self.active_target()?;
-            ensure!(
-                active["id"] == w["id"] && active["pid"] == w["pid"],
-                "Focus changed"
-            );
+            if target.is_some() {
+                self.refresh_target(&w)?;
+            } else {
+                ensure!(
+                    same_window(&w, &self.active_target()?),
+                    "Focus changed. Take a new screenshot."
+                );
+            }
             let tree = self.driver.call("getUiTree", &p)?;
+            check_observation(&tree, &w)?;
             let elapsed = start.elapsed().as_millis() as u64;
             if let Some(el) = tree["elements"]
                 .as_array()
@@ -108,7 +236,7 @@ impl<D: Driver> Session<D> {
                 );
             }
             if elapsed >= ms {
-                return Ok(json!({"waitedMs":elapsed,"matched":false}));
+                return Ok(json!({"waitedMs":elapsed,"matched":false,"windowId":w["id"]}));
             }
             delay((ms - elapsed).min(200));
         }
