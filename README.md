@@ -20,6 +20,8 @@ See [docs/RESEARCH_AND_ARCHITECTURE.md](docs/RESEARCH_AND_ARCHITECTURE.md) and [
 
 ## Key Features
 
+- **Background control** lets an agent operate accessible controls in a specific window while you keep using the desktop. It never moves the pointer, requests focus, or falls back to global input. [See the example and platform requirements](#background-control).
+
 - **Zero `node-gyp` / MSVC Hassle**: Uses a persistent Per-Monitor DPI v2 aware Win32 + GDI+ + UI Automation worker on Windows (~5–30ms per input action, ~140ms per 1280×720 JPEG capture), native Swift/CoreGraphics + `screencapture`/`sips` on macOS, and `xdotool`/`scrot`/`grim`/`wmctrl` on Linux.
 - **Automatic DPI & Coordinate Mapping**: Captures screenshots downscaled for vision models (default `1280px` wide JPEG q85) and automatically maps `(x, y)` coordinates from the last screenshot (including multi-monitor negative offsets and zoomed crops) back into exact physical screen pixels.
 - **Cursor Crosshair Overlay**: Draws a high-contrast crosshair on screenshots (`showCursor: true`) so agents always see exact cursor position.
@@ -89,7 +91,7 @@ Managed sections are wrapped in `<!-- computer-use-mcp:start -->` / `<!-- comput
    - **Env** (optional):
      - `COMPUTER_USE_FAILSAFE_CORNER=true`
      - `COMPUTER_USE_MAX_WIDTH=1280`
-3. Start a new thread (or restart the agent session) — all 10 `computer_*` tools become available immediately across Claude, Codex, Antigravity, OpenCode, Grok Build, and Kiro!
+3. Reconnect the MCP server and start a fresh agent session. Check that the provider lists all 11 `computer_*` tools.
 
 ### Option 2: Ask Your T3 Code Agent to Install It
 In any T3 Code thread, ask:
@@ -117,7 +119,28 @@ Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print t
 
 ---
 
-## Exposed MCP Tools (10)
+## Background control
+
+Use `computer_windows` with `action: "list"` to get the exact ID of a visible, non-minimized window. Ask `computer_background` to inspect it. Each control lists the actions the app exposes. Copy the control's `ref` into the next call. These example IDs will differ on your desktop.
+
+```jsonl
+{"windowId":"12345","action":"inspect"}
+{"windowId":"12345","action":"setValue","ref":"83ac102f-1","text":"Meeting notes"}
+{"windowId":"12345","action":"invoke","ref":"83ac102f-2"}
+{"windowId":"12345","action":"inspect"}
+```
+
+`setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire after 60 seconds or the next background inspection. Inspect again after changes to verify the result. A successful dispatch only means the native call completed.
+
+| Platform | Requirements |
+| --- | --- |
+| Windows | UI Automation, with targeted messages and MSAA for common native controls. Elevated apps may refuse actions. |
+| macOS | Swift, Accessibility and Screen Recording access. The window needs a unique title and frame match. |
+| Linux | X11, `wmctrl`, `xdotool`, Python 3 and `python3-pyatspi`. The app must expose AT-SPI controls and a unique title within its process. Wayland sessions are unsupported for this tool. |
+
+The tool checks the target app against your allowlist and blocklist and honors dry-run and the emergency corner. Never enter credentials. Custom canvases, hover, drag and arbitrary keyboard shortcuts are outside this mode. An app can still raise a dialog or activate itself. `focusChanged` and `cursorChanged` compare observations before and after the action, including your own activity. Neither is reset automatically.
+
+## Exposed MCP Tools (11)
 
 | Tool | Purpose |
 | --- | --- |
@@ -129,6 +152,7 @@ Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print t
 | `computer_batch` | Run up to 20 sequential actions (`focus_window`, `move`, `click`, `drag`, `scroll`, `type`, `press`, `wait`) + optional closing screenshot |
 | `computer_windows` | `list`, `active`, `focus`, `minimize`, `maximize`, `restore`, `resize`, `close`, `launch` (matches by `windowId`, `title`, or `processName`) |
 | `computer_ui_tree` | Native UI Automation / accessibility tree with `@screen` & `@img` click centers and redacted password fields |
+| `computer_background` | Inspect and operate a window's accessible controls without global mouse or keyboard input |
 | `computer_clipboard` | `get` / `set` system clipboard plain text |
 | `computer_wait` | Sleep 50–10000ms with optional closing screenshot |
 
@@ -153,6 +177,7 @@ Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print t
 npm run typecheck   # TypeScript strict type check
 npm test            # Vitest unit + in-memory MCP protocol integration suite
 npm run build       # Compile TypeScript -> dist/
+node test/background-windows.mjs  # Optional live Windows fixture. Leave the mouse idle during the test.
 node dist/index.js --probe  # Check a new stdio session without capturing the desktop
 npm run doctor      # Live native OS driver & screenshot self-test
 ```

@@ -47,11 +47,11 @@ def run(pid):
                                                    input=json.dumps(request), text=True, timeout=15))
 
     def state():
-        return subprocess.check_output(["xdotool", "getactivewindow", "getmouselocation"])
+        return tuple(subprocess.check_output(["xdotool", cmd]) for cmd in ("getactivewindow", "getmouselocation"))
 
     time.sleep(1)
     before = state()
-    assert int(before.splitlines()[0]) != int(window["id"], 0)
+    assert int(before[0]) != int(window["id"], 0)
     controls = call()["controls"]
     assert all(c["name"] != "Protected" for c in controls)
     for name, action in [("Input", "setValue"), ("Option", "toggle"), ("Apply", "invoke")]:

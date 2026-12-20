@@ -45,7 +45,8 @@ export function buildInstructionBlock(): string {
     "This environment includes the local **`computer-use`** MCP server for native desktop control across T3 Code agents (Windows, macOS, and Linux).",
     "",
     "- **Server name:** `computer-use`",
-    "- **Tools:** `computer_status`, `computer_screenshot`, `computer_zoom`, `computer_mouse`, `computer_keyboard`, `computer_batch`, `computer_windows`, `computer_ui_tree`, `computer_clipboard`, `computer_wait`",
+    "- **Tools:** `computer_status`, `computer_screenshot`, `computer_zoom`, `computer_mouse`, `computer_keyboard`, `computer_batch`, `computer_windows`, `computer_ui_tree`, `computer_background`, `computer_clipboard`, `computer_wait`",
+    "- **Background control:** Use `computer_windows` to choose the exact window ID, then `computer_background` to inspect, act by ref and inspect again. Do not switch to foreground input without permission.",
     "- **When to use:** Use `computer-use` whenever a task requires inspecting or operating native desktop apps, windows, mouse clicks/drags/scrolls, keyboard shortcuts, or OS UI automation outside the T3 preview browser.",
     "- **Browser / mobile priority:** For web pages inside T3 Code, still prefer `preview_*` tools first; for iOS/Android simulators, prefer `device_*` tools first.",
     "- **Workflow:**",
@@ -86,12 +87,14 @@ Use the local **\`computer-use\`** MCP server to inspect and control native desk
 | \`computer_batch\` | Run up to 20 sequential actions (\`focus_window\`, \`move\`, \`click\`, \`drag\`, \`scroll\`, \`type\`, \`press\`, \`wait\`) + closing screenshot |
 | \`computer_windows\` | \`list\`, \`active\`, \`focus\`, \`minimize\`, \`maximize\`, \`restore\`, \`resize\`, \`close\`, \`launch\` |
 | \`computer_ui_tree\` | Inspect native UI Automation / accessibility controls with \`@screen\` and \`@img\` click centers (password fields redacted) |
+| \`computer_background\` | Inspect a specific window and use a returned ref to invoke, toggle, select or replace a value without global input |
 | \`computer_clipboard\` | \`get\` / \`set\` system clipboard plain text |
 | \`computer_wait\` | Wait 50–10000ms with optional closing screenshot |
 
 ## Recommended Loop
 
 1. Call \`computer_screenshot\` (or \`computer_status\`) to observe the screen and set the active image coordinate space.
+   For background tasks, list windows and use \`computer_background\` with an exact window ID and \`inspect\`. Use only the listed actions, verify by inspecting again and ask before switching to foreground input. Refs expire after 60 seconds or a new inspection.
 2. Target UI elements using coordinates directly from the screenshot (\`coordSpace: "image"\` is default) or inspect exact control centers with \`computer_ui_tree\`.
 3. For tiny labels or dense controls, call \`computer_zoom\` first, then click inside the zoomed PNG.
 4. Combine multi-step sequences (e.g. \`focus_window\` → \`click\` → \`ctrl+a\` → \`type\` → \`Enter\`) into \`computer_batch\` for speed.

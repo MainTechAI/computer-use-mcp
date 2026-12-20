@@ -96,4 +96,6 @@ def run(req):
 try:
     print(json.dumps(run(json.load(sys.stdin))))
 except Exception as error:
-    sys.exit(f"AT-SPI background request failed ({type(error).__name__}). Check permissions and inspect again.")
+    import traceback
+    line = traceback.extract_tb(error.__traceback__)[-1].lineno
+    sys.exit(f"AT-SPI background request failed ({type(error).__name__}, line {line}). Check permissions and inspect again.")
