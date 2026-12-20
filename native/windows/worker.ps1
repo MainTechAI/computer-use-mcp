@@ -1274,11 +1274,19 @@ public static class T3ComputerUseNative
     private static readonly Dictionary<string, AutomationElement> background =
         new Dictionary<string, AutomationElement>();
 
-    private static string ControlKey(AutomationElement el)
+    private static string ControlKey(AutomationElement el, out string role)
     {
         var c = el.Current;
-        return string.Join(".", el.GetRuntimeId()) + ":" + c.ControlType.Id + ":" +
-            c.AutomationId.Length + ":" + c.AutomationId + ":" + c.Name;
+        // File Explorer can expose actionable elements without a UIA type.
+        // Skip them during inspection and reject refs that lose their identity.
+        var type = c.ControlType;
+        var runtimeId = el.GetRuntimeId();
+        if (type == null || runtimeId == null || runtimeId.Length == 0)
+            throw new InvalidOperationException("Background control has no stable identity.");
+        var automationId = c.AutomationId ?? "";
+        role = type.ProgrammaticName.Replace("ControlType.", "");
+        return string.Join(".", runtimeId) + ":" + type.Id + ":" +
+            automationId.Length + ":" + automationId + ":" + c.Name;
     }
 
     private static bool CanUse(AutomationElement el, int pid)
@@ -1410,10 +1418,11 @@ public static class T3ComputerUseNative
                         value = vp.Value;
                     }
                     if (actions.Count == 0) continue;
-                    string token = ControlKey(el);
+                    string role;
+                    string token = ControlKey(el, out role);
                     var c = el.Current;
                     var item = new Dictionary<string, object> {
-                        { "key", token }, { "role", c.ControlType.ProgrammaticName.Replace("ControlType.", "") },
+                        { "key", token }, { "role", role },
                         { "name", string.IsNullOrEmpty(c.Name) ? c.AutomationId : c.Name }, { "actions", actions }
                     };
                     if (value != null) item["value"] = value.Substring(0, Math.Min(value.Length, 160));
@@ -1427,7 +1436,8 @@ public static class T3ComputerUseNative
         }
 
         AutomationElement target;
-        if (!background.TryGetValue(key, out target) || !CanUse(target, pid) || ControlKey(target) != key)
+        string targetRole;
+        if (!background.TryGetValue(key, out target) || !CanUse(target, pid) || ControlKey(target, out targetRole) != key)
             throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
         var parent = target;
         for (int i = 0; i < 64 && parent != null && !Automation.Compare(root, parent); i++)
