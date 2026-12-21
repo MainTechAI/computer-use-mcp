@@ -10,7 +10,7 @@ const client = new Client({ name: "background-test", version: "1" });
 async function call(name, args = {}) {
   const response = await client.callTool({ name, arguments: args });
   assert.ok(!response.isError, response.content[0].text);
-  return JSON.parse(response.content[0].text);
+  return name === "computer_ui_tree" ? response.content[0].text : JSON.parse(response.content[0].text);
 }
 let fixture;
 try {
@@ -42,32 +42,60 @@ try {
   assert.ok(!controls.some(c => c.name === "Protected"));
   // This inspection must not invalidate controls from the first window.
   const dense = { windowId: denseId, action: "inspect", query: "Page item", roles: ["Button"] };
-  const page = await call("computer_background", dense);
+  async function measure(label, args) {
+    const start = performance.now();
+    const result = await call("computer_background", args);
+    console.log(label, Math.round(performance.now() - start), "ms");
+    return result;
+  }
+  const small = await measure("Cold search", { ...dense, maxControls: 5, offset: 250 });
+  assert.equal(small.controls.length, 5);
+  assert.equal(small.matchedControls, 260);
+  const page = await measure("Full page", dense);
   assert.equal(page.nextOffset, 250);
   assert.equal(page.matchedControls, 260);
-  const last = await call("computer_background", { ...dense, offset: page.nextOffset });
+  const last = await measure("Last page", { ...dense, offset: page.nextOffset });
   assert.equal(last.controls.length, 10);
-  const tail = await call("computer_background", { ...dense, query: last.controls[9].name });
+  const tail = await measure("Exact search", { ...dense, query: last.controls[9].name });
   assert.equal(tail.controls.length, 1);
   assert.equal(tail.controls[0].name, last.controls[9].name);
+  const diff = () => call("computer_ui_tree", { windowId, query: "Option", diff: true });
+  assert.match(await diff(), /toggle=Off/);
   const before = await call("computer_status");
   assert.notEqual(before.activeWindow?.id, windowId);
-  for (const [name, action, text] of [["Input", "setValue", "T3 ✓"], ["Option", "toggle"], ["Apply", "invoke"]]) {
+  for (const [name, action, condition, text] of [
+    ["Input", "setValue", { value: "T3 ✓" }, "T3 ✓"],
+    ["Option", "toggle", { toggleState: "On" }],
+    ["Apply", "invoke", { absent: true }],
+  ]) {
     const control = controls.find(c => c.name === name);
     assert.ok(control?.actions.includes(action), JSON.stringify(controls));
-    const verify = action === "invoke" ? { untilText: "Passed", timeoutMs: 2000 } : undefined;
+    const verify = { untilText: name, timeoutMs: 2000, ...condition };
     const result = await call("computer_background", { windowId, action, ref: control.ref, text, verify });
-    if (verify) assert.equal(result.verified, true, JSON.stringify(result));
+    assert.equal(result.verified, true, JSON.stringify(result));
+    if (action === "setValue") {
+      const updated = await measure("Changed name", { ...dense, query: "Updated item" });
+      assert.equal(updated.controls.length, 1);
+    }
+    if (action === "toggle") {
+      const changes = await diff();
+      assert.match(changes, /Changes \(\+1, -1\)/);
+      assert.match(changes, /- .*toggle=Off/);
+      assert.match(changes, /\+ .*toggle=On/);
+    }
     assert.equal(result.dispatched, true);
     assert.equal(result.focusChanged, false, action + " changed focus");
     assert.equal(result.cursorChanged, false, action + " moved cursor");
   }
-  await sleep(200);
-  const final = await inspect();
-  assert.ok(final.some(c => c.name === "Passed"), JSON.stringify(final));
+  const waited = await call("computer_wait", { windowId, untilText: "Passed", ms: 2000, screenshotAfter: false });
+  assert.equal(waited.matched, true);
   const after = await call("computer_status");
   assert.equal(after.activeWindow?.id, before.activeWindow?.id);
   assert.deepEqual(after.cursor, before.cursor);
+  const added = await measure("Changed structure", { ...dense, query: "New item" });
+  assert.equal(added.controls.length, 1);
+  const final = await inspect();
+  assert.ok(final.some(c => c.name === "Passed"), JSON.stringify(final));
   console.log("Pagination, cross-window refs, edit, toggle and verified invoke passed. Cursor and foreground window unchanged.");
 } finally {
   fixture?.kill();

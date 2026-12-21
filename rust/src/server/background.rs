@@ -29,6 +29,7 @@ impl<D: Driver> Session<D> {
                 op != "inspect" && non_empty(&v["untilText"]).is_some(),
                 "Only actions accept verify with non-empty untilText"
             );
+            inspect::validate_condition(v)?;
         }
         let window_id = required(a, "windowId")?.trim();
         if let Some(text) = a["text"].as_str() {
@@ -203,11 +204,8 @@ impl<D: Driver> Session<D> {
         let mut result = json!({"windowId":target["id"],"ref":id,"action":op,"dispatched":true,"focusChanged":focus,"cursorChanged":moved});
         // A failed observation must never turn a dispatched action into a retry.
         if let Some(v) = verify {
-            match self.wait_for_text(
-                Some(&target),
-                v["untilText"].as_str().unwrap(),
-                v["timeoutMs"].as_u64().unwrap_or(3000),
-            ) {
+            match self.wait_for_condition(Some(&target), v, v["timeoutMs"].as_u64().unwrap_or(3000))
+            {
                 Ok(check) => {
                     result["verified"] = check["matched"].clone();
                     result["timedOut"] = (check["matched"] != true).into();

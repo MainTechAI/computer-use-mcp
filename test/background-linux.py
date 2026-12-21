@@ -61,6 +61,8 @@ def run(pid):
     tree = call("tree")
     assert not any(el["name"] == "Protected" for el in tree["elements"])
     assert any(el["name"] == "Apply" and el["isEnabled"] for el in tree["elements"])
+    assert any(el["name"] == "Option" and el.get("toggleState") == "Off" for el in tree["elements"])
+    assert any(el["name"] == "Input" and el.get("value") == "" for el in tree["elements"])
     for name, action in [("Input", "setValue"), ("Option", "toggle"), ("Apply", "invoke")]:
         target = next((c for c in controls if c["name"] == name), None)
         assert target and action in target["actions"], controls
@@ -68,6 +70,11 @@ def run(pid):
         assert state() == before
     final = call()["controls"]
     assert any(c["name"] == "Passed" for c in final), final
+    final_tree = call("tree", requireComplete=True)
+    assert not final_tree["truncated"]
+    assert not any(el["name"] == "Apply" for el in final_tree["elements"])
+    assert any(el["name"] == "Option" and el.get("toggleState") == "On" for el in final_tree["elements"])
+    assert any(el["name"] == "Input" and el.get("value") == "T3 ✓" for el in final_tree["elements"])
     assert any(el["name"] == "Passed" for el in call("tree", query="passed")["elements"])
 
 

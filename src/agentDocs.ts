@@ -96,7 +96,7 @@ Use the local **\`${T3_SERVER_NAME}\`** MCP server to inspect and control native
 ## Recommended Loop
 
 1. Call \`computer_screenshot\` (or \`computer_status\`) to observe the screen and set the active image coordinate space.
-   For background tasks, list windows and use \`computer_background\` with an exact window ID and \`inspect\`. Use only listed actions. Ask before switching to foreground input. Refs expire after 60 seconds or another inspection of that window. Page with nextOffset as offset. Use verify.untilText or inspect again to confirm effects. Never repeat a dispatched action on timeout without checking its effects.
+   For background tasks, list windows and use \`computer_background\` with an exact window ID and \`inspect\`. Use only listed actions. Ask before switching to foreground input. Refs expire after 60 seconds or another inspection of that window. Page with nextOffset as offset. Use verify.untilText to match a control by name. Add value for exact text, toggleState for On, Off or Indeterminate, or absent: true for disappearance. The same conditions work on computer_wait. Never repeat a dispatched action on timeout without checking its effects.
 2. Target UI elements using coordinates directly from the screenshot (\`coordSpace: "image"\` is default) or inspect exact control centers with \`computer_ui_tree\`.
    Use diff=true for repeated tree reads. If a window image is stale or covered, refresh the screenshot or inspect background controls. Check structuredContent.error for a recovery hint.
 3. For tiny labels or dense controls, call \`computer_zoom\` first, then click inside the zoomed PNG.

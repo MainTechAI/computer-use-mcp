@@ -1,4 +1,5 @@
 import { assertTargetWindowAllowed, type SafetyPolicyConfig } from "./policy.js";
+import { z } from "zod";
 import type { DesktopDriver, WindowInfo } from "./types.js";
 
 export function recovery(message: string) {
@@ -40,8 +41,23 @@ export async function refreshTarget(driver: DesktopDriver, policy: SafetyPolicyC
   return current;
 }
 
-export async function waitForText(driver: DesktopDriver, policy: SafetyPolicyConfig,
-  query: string, ms: number, pinned?: WindowInfo) {
+export const conditionFields = {
+  value: z.string().max(160).optional().describe("Exact field value on the untilText control, including empty. Never use for credentials."),
+  toggleState: z.enum(["On", "Off", "Indeterminate"]).optional().describe("Expected toggle state on the untilText control."),
+  absent: z.boolean().optional().describe("Wait for no visible accessible name containing untilText. Cannot combine with value or toggleState."),
+};
+type Condition = { untilText?: string } & z.infer<z.ZodObject<typeof conditionFields>>;
+
+export function validateCondition(c: Condition) {
+  const state = c.value !== undefined || c.toggleState !== undefined;
+  if (!c.untilText && (state || c.absent !== undefined)) throw new Error("Supply untilText with value, toggleState or absent.");
+  if (state && c.absent) throw new Error("Invalid condition. Use absent without value or toggleState.");
+}
+
+export async function waitForCondition(driver: DesktopDriver, policy: SafetyPolicyConfig,
+  condition: Condition, ms: number, pinned?: WindowInfo) {
+  const { untilText: query, value, toggleState, absent } = condition;
+  if (!query) throw new Error("Supply untilText.");
   const start = performance.now();
   const target = pinned ?? await driver.getActiveWindow();
   if (!target) throw new Error("No focused window.");
@@ -54,12 +70,22 @@ export async function waitForText(driver: DesktopDriver, policy: SafetyPolicyCon
       if (!active || !sameWindow(active, target)) throw new Error("Focus changed. Take a new screenshot.");
       assertTargetWindowAllowed(policy, active);
     }
-    const tree = await driver.getUiTree({ windowId: target.id, query, maxElements: 100 });
+    const tree = await driver.getUiTree({ windowId: target.id, query, maxElements: 100, maxDepth: 15, requireComplete: absent });
     checkObservation(tree.window, target);
-    const match = tree.elements.find(el => !el.isPassword && !el.isOffscreen && el.isEnabled &&
-      el.name.toLowerCase().includes(needle));
+    const match = tree.elements.find(el => !el.isPassword && !el.isOffscreen &&
+      el.name.toLowerCase().includes(needle) && (absent || (el.isEnabled &&
+        (value === undefined || (!el.valueTruncated && el.value === value)) &&
+        (toggleState === undefined || el.toggleState === toggleState))));
     const waitedMs = Math.round(performance.now() - start);
-    if (match) return { waitedMs, matched: true, windowId: target.id, role: match.role, screen: match.center };
+    if (absent) {
+      if (!match && tree.truncated === false) {
+        // A disappearing window can yield an empty tree during a long scan.
+        await refreshTarget(driver, policy, target);
+        return { waitedMs: Math.round(performance.now() - start), matched: true, windowId: target.id };
+      }
+    } else if (match) {
+      return { waitedMs, matched: true, windowId: target.id, role: match.role, screen: match.center };
+    }
     if (waitedMs >= ms) return { waitedMs, matched: false, windowId: target.id };
     await new Promise(resolve => setTimeout(resolve, Math.min(ms - waitedMs, 200)));
   }

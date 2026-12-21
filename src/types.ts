@@ -94,6 +94,8 @@ export interface UiElementNode {
   name: string;
   automationId?: string;
   value?: string;
+  valueTruncated?: boolean;
+  toggleState?: "On" | "Off" | "Indeterminate";
   isPassword?: boolean;
   isEnabled: boolean;
   isOffscreen: boolean;
@@ -109,6 +111,7 @@ export interface UiTreeOptions {
   maxDepth?: number;
   maxElements?: number;
   includeOffscreen?: boolean;
+  requireComplete?: boolean;
 }
 
 export interface UiTreeResult {

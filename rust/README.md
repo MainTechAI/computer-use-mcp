@@ -34,7 +34,7 @@ Use `COMPUTER_USE_DRY_RUN=true` to exercise input paths without changing the des
 
 The Rust server rejects unknown input fields and requires an identifiable active window for foreground input. Background actions require an exact window ID and an unexpired reference from the most recent page for that window. They never fall back to foreground input. Never use these tools for credentials.
 
-See the [agent workflow examples](../README.md#background-control) for native filtering, pagination, action verification, window-aware waits, tree diffs and structured errors. A window image is checked against its current bounds and the window under the requested point before mouse dispatch. On Windows this uses Win32 hit testing. An unpositioned button release remains available.
+See the [agent workflow examples](../README.md#background-control) for native filtering, pagination, action verification by name, exact value, toggle state or disappearance, window-aware waits, checkbox diffs and structured errors. A window image is checked against its current bounds and the window under the requested point before mouse dispatch. On Windows this uses Win32 hit testing. An unpositioned button release remains available.
 
 ## Tests and measurements
 
