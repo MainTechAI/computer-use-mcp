@@ -602,6 +602,8 @@ fn verified_actions_keep_other_window_refs_and_never_redispatch() {
     assert_eq!(replaced["verified"], false);
     assert_eq!(replaced["timedOut"], false);
     assert_eq!(replaced["verificationError"]["code"], "window_unavailable");
+    op["verify"] = json!({"untilText":"Save","value":"private","absent":true});
+    denied(&mut p, "background", op.clone());
     op["verify"]["untilText"] = " ".into();
     denied(&mut p, "background", op.clone());
     op["verify"] = json!({"untilText":"Apply","other":"private"});
@@ -617,6 +619,62 @@ fn verified_actions_keep_other_window_refs_and_never_redispatch() {
         json!({"windowId":"9","action":"inspect","verify":{"untilText":"A"}}),
     );
     assert_eq!(f.borrow().sent.len(), 3);
+}
+
+#[test]
+fn wait_checks_state_on_one_control_and_needs_complete_reads_for_absence() {
+    let (mut p, f) = setup(Policy::default());
+    let mut snapshot = json!({"window": {"id":"5","pid":14}, "truncated":false, "elements":[
+        {"role":"Edit","name":"Input","value":"","isEnabled":true},
+        {"role":"CheckBox","name":"Option","toggleState":"Indeterminate","isEnabled":true},
+        {"role":"Edit","name":"Private","isPassword":true,"value":"secret","isEnabled":true}
+    ]});
+    let mut check = |tree: &V, mut condition: V, expected: bool| {
+        f.borrow_mut().tree = Some(tree.clone());
+        condition["ms"] = 50.into();
+        condition["screenshotAfter"] = false.into();
+        let result = data(&mut p, "wait", condition);
+        assert_eq!(result["matched"], expected);
+        assert!(!result.to_string().contains("secret"));
+    };
+    check(&snapshot, json!({"untilText":"INPUT","value":""}), true);
+    check(&snapshot, json!({"untilText":"Option","value":""}), false);
+    check(
+        &snapshot,
+        json!({"untilText":"Option","toggleState":"Indeterminate"}),
+        true,
+    );
+    check(
+        &snapshot,
+        json!({"untilText":"Input","toggleState":"Indeterminate"}),
+        false,
+    );
+    check(
+        &snapshot,
+        json!({"untilText":"Private","value":"secret"}),
+        false,
+    );
+    let field = &mut snapshot["elements"][0];
+    field["value"] = "Case ".into();
+    check(
+        &snapshot,
+        json!({"untilText":"Input","value":"case"}),
+        false,
+    );
+    snapshot["elements"][0]["valueTruncated"] = true.into();
+    check(
+        &snapshot,
+        json!({"untilText":"Input","value":"Case "}),
+        false,
+    );
+    let gone = json!({"untilText":"Input","absent":true});
+    snapshot["elements"][0]["isEnabled"] = false.into();
+    check(&snapshot, gone.clone(), false);
+    snapshot["elements"][0]["isOffscreen"] = true.into();
+    check(&snapshot, gone.clone(), true);
+    snapshot["truncated"] = true.into();
+    check(&snapshot, gone, false);
+    denied(&mut p, "wait", json!({"ms":50,"value":""}));
 }
 
 #[test]
@@ -659,6 +717,22 @@ fn tree_diffs_are_scoped_redacted_and_handle_truncation() {
         Some(json!({"elements":[{"role":"Button","name":"Done","center":{"x":2,"y":3}}]}));
     let diff = tree(&mut p, args.clone());
     assert!(diff.contains("+ Button") && diff.contains("- Button") && !diff.contains("private"));
+    let checkbox = |state: &str| {
+        json!({"elements":[
+            {"role":"CheckBox","name":"Option","toggleState":state},
+            {"role":"Edit","name":"private","isPassword":true,"toggleState":"Indeterminate"}
+        ]})
+    };
+    f.borrow_mut().tree = Some(checkbox("Off"));
+    tree(&mut p, args.clone());
+    f.borrow_mut().tree = Some(checkbox("On"));
+    let changed = tree(&mut p, args.clone());
+    assert!(
+        changed.contains("Changes (+1, -1)")
+            && changed.contains("toggle=Off")
+            && changed.contains("toggle=On")
+    );
+    assert!(!changed.contains("Indeterminate"));
     f.borrow_mut().tree = Some(json!({"elements":[],"truncated":true}));
     assert!(tree(&mut p, args.clone()).contains("Full snapshot"));
     f.borrow_mut().tree = None;

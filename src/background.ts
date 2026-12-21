@@ -1,4 +1,4 @@
-import { recovery, waitForText } from "./observation.js";
+import { conditionFields, recovery, validateCondition, waitForCondition } from "./observation.js";
 import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -21,8 +21,9 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
       offset: z.number().int().min(0).max(2500).optional().describe("For inspect, pass nextOffset with the same filters to read the next page."),
       verify: z.object({
         untilText: z.string().trim().min(1).max(200),
+        ...conditionFields,
         timeoutMs: z.number().int().min(50).max(10000).optional(),
-      }).strict().optional().describe("Actions only. Wait for a visible enabled accessible name containing this text in the same window (default 3000ms)."),
+      }).strict().optional().describe("Actions only. Match a visible enabled accessible name by substring, optionally check state or wait for disappearance in the same window (default 3000ms)."),
       maxControls: z.number().int().min(1).max(250).optional().describe('Only for action="inspect". Maximum matching controls to return (default: 250).'),
     },
     async ({ windowId, action, ref, text, query, roles, maxControls, offset, verify }) => {
@@ -37,6 +38,7 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
           return error("Only inspect accepts query, roles, maxControls, or offset.");
         }
         if (action === "inspect" && verify) return error("Only actions accept verify.");
+        if (verify) validateCondition(verify);
         if (action === "inspect" && ref !== undefined) return error("Inspect without a ref.");
         const target = (await driver.listWindows()).find(w => w.id === windowId);
         if (!target || target.pid <= 0) return error("No visible window with this ID and a known process.");
@@ -111,7 +113,7 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
         };
         if (verify) {
           try {
-            const check = await waitForText(driver, policy, verify.untilText, verify.timeoutMs ?? 3000, target);
+            const check = await waitForCondition(driver, policy, verify, verify.timeoutMs ?? 3000, target);
             Object.assign(response, { verified: check.matched, timedOut: !check.matched, waitedMs: check.waitedMs });
           } catch (e) {
             Object.assign(response, { verified: false, timedOut: false, verificationError: recovery(String(e)) });

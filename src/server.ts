@@ -8,7 +8,7 @@ import {
   screenPointToImage,
 } from "./coordinates.js";
 import { parseKeyChord } from "./keys.js";
-import { checkObservation, recovery, refreshTarget, sameFrame, TreeHistory, waitForText } from "./observation.js";
+import { checkObservation, recovery, refreshTarget, sameFrame, TreeHistory, conditionFields, validateCondition, waitForCondition } from "./observation.js";
 import { registerBackgroundTool } from "./background.js";
 import {
   assertInputAllowed,
@@ -1113,6 +1113,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
           const valPart = el.value !== undefined ? ` = "${el.value}"` : "";
           const idPart = el.automationId ? ` #${el.automationId}` : "";
           const flags: string[] = [];
+          if (el.toggleState) flags.push("toggle=" + el.toggleState);
           if (!el.isEnabled) flags.push("disabled");
           if (el.isOffscreen) flags.push("offscreen");
           const flagPart = flags.length > 0 ? ` (${flags.join(",")})` : "";
@@ -1192,14 +1193,16 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
       windowId: z.string().trim().min(1).optional().describe("Wait and capture this exact window without focusing it."),
       ms: z.number().int().min(50).max(10000).describe("Wait duration in milliseconds."),
       untilText: z.string().trim().min(1).max(200).optional().describe("Accessible name contains this text. ms becomes the timeout. No input is sent."),
+      ...conditionFields,
       screenshotAfter: z.boolean().optional().describe("Return a fresh screenshot after waiting. Default: true."),
     },
     async (args) => {
       try {
+        validateCondition(args);
         let target = args.windowId ? await findMatchingWindow(driver, { windowId: args.windowId }) : state.captureWindow;
         let result: Record<string, unknown> = { waitedMs: args.ms, windowId: target?.id };
         if (args.untilText) {
-          result = await waitForText(driver, policy, args.untilText, args.ms, target);
+          result = await waitForCondition(driver, policy, args, args.ms, target);
         } else {
           await sleep(args.ms);
         }

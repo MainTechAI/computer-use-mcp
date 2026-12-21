@@ -12,9 +12,14 @@ func emit(_ result: [String: Any]) -> Never {
     exit(0)
 }
 
+var incompleteRead = false
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+    guard status == .success else {
+        if status != .attributeUnsupported && status != .noValue { incompleteRead = true }
+        return nil
+    }
     return value
 }
 
@@ -71,15 +76,19 @@ while next < queue.count {
     let (el, path) = queue[next]
     next += 1
     var owner: pid_t = 0
-    guard AXUIElementGetPid(el, &owner) == .success, owner == pid,
+    guard AXUIElementGetPid(el, &owner) == .success else { incompleteRead = true; continue }
+    guard owner == pid,
           let role = attribute(el, "AXRole") as? String,
           attribute(el, "AXSubrole") as? String != "AXSecureTextField",
           attribute(el, "AXProtectedContent") as? Bool != true,
           attribute(el, "AXHidden") as? Bool != true else { continue }
     let depth = path.filter { $0 == "." }.count
     let descend = action != "tree" || depth < (request["maxDepth"] as? Int ?? 6)
-    let children = descend ? (attribute(el, "AXChildren") as? [AXUIElement] ?? []) : []
+    let checkDepth = request["requireComplete"] as? Bool == true
+    let children = descend || checkDepth ? (attribute(el, "AXChildren") as? [AXUIElement] ?? []) : []
+    if !descend && !children.isEmpty { truncated = true }
     for (i, child) in children.enumerated() {
+        if !descend { break }
         if queue.count >= 2500 { truncated = true; break }
         queue.append((child, path + "." + String(i)))
     }
@@ -96,10 +105,18 @@ while next < queue.count {
         if !query.isEmpty && !role.lowercased().contains(query) && !name.lowercased().contains(query) { continue }
         if controls.count >= (request["maxElements"] as? Int ?? 150) { truncated = true; break }
         let enabled = attribute(el, "AXEnabled") as? Bool ?? (role == "AXStaticText")
-        controls.append(["ref": controls.count + 1, "depth": depth, "role": role, "name": name,
+        var node: [String: Any] = ["ref": controls.count + 1, "depth": depth, "role": role, "name": name,
                          "isEnabled": enabled, "isOffscreen": offscreen,
                          "bounds": ["x": box.minX, "y": box.minY, "width": box.width, "height": box.height],
-                         "center": ["x": box.midX.rounded(), "y": box.midY.rounded()]])
+                         "center": ["x": box.midX.rounded(), "y": box.midY.rounded()]]
+        if role == "AXCheckBox", let state = attribute(el, "AXValue") as? NSNumber {
+            node["toggleState"] = state.intValue == 0 ? "Off" : state.intValue == 1 ? "On" : "Indeterminate"
+        } else if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role),
+                  let value = attribute(el, "AXValue") as? String {
+            node["value"] = String(value.prefix(160))
+            if value.count > 160 { node["valueTruncated"] = true }
+        }
+        controls.append(node)
         continue
     }
     guard attribute(el, "AXEnabled") as? Bool == true else { continue }
@@ -141,6 +158,6 @@ while next < queue.count {
         emit(["dispatched": true])
     }
 }
-if action == "tree" { emit(["window": window, "elements": controls, "truncated": truncated]) }
+if action == "tree" { emit(["window": window, "elements": controls, "truncated": truncated || (request["requireComplete"] as? Bool == true && incompleteRead)]) }
 guard action == "inspect" else { fail("Stale or unavailable AX control. Inspect again.") }
 emit(["controls": controls, "truncated": truncated, "totalControls": total, "matchedControls": matched])

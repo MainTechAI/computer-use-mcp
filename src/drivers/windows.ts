@@ -360,7 +360,7 @@ export class WindowsDesktopDriver implements DesktopDriver {
     return {
       window: raw.window ?? null,
       elements: asArray(raw.elements),
-      truncated: Boolean(raw.truncated),
+      truncated: raw.truncated !== false || raw.elements == null,
     };
   }
 

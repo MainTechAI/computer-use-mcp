@@ -607,6 +607,10 @@ describe("Computer Use MCP server", () => {
     expect(second.controls[0].name).toBe("Input");
     const op = { windowId: "303", action: "invoke", ref: page.controls[0].ref };
     const tree = vi.spyOn(driver, "getUiTree");
+    const invalid = await client.callTool({ name: "computer_background",
+      arguments: { ...op, verify: { untilText: "Save", value: "secret", absent: true } } });
+    expect(invalid.isError).toBe(true);
+    expect(JSON.stringify(invalid)).not.toContain("secret");
     expect(await call({ ...op, verify: { untilText: "Save" } })).toMatchObject({ dispatched: true, verified: true, timedOut: false });
     expect(tree.mock.calls[0][0]?.windowId).toBe("303");
     expect(await call({ ...op, verify: { untilText: "Password", timeoutMs: 50 } }))
@@ -615,6 +619,45 @@ describe("Computer Use MCP server", () => {
     expect(await call({ ...op, verify: { untilText: "Save" } }))
       .toMatchObject({ dispatched: true, verified: false, timedOut: false, verificationError: { code: "operation_failed" } });
     expect(driver.events.filter(e => (e.args as BackgroundRequest).action === "invoke")).toHaveLength(3);
+    await client.close();
+  });
+
+  it("checks state on the named control and only proves absence on complete reads", async () => {
+    const { client, driver } = await setupTestPair();
+    const snapshot = await driver.getUiTree();
+    const field = { ...snapshot.elements[0], role: "Edit", name: "Input", value: "" };
+    snapshot.elements.push(field);
+    snapshot.elements[0].toggleState = "Indeterminate";
+    vi.spyOn(driver, "getUiTree").mockResolvedValue(snapshot);
+    const wait = async (untilText: string, condition: Record<string, unknown>) => {
+      const res = await client.callTool({ name: "computer_wait",
+        arguments: { ms: 50, screenshotAfter: false, untilText, ...condition } });
+      expect(res.isError).toBeFalsy();
+      return JSON.parse((res.content as Array<{text: string}>)[0].text).matched;
+    };
+    expect(await wait("input", { value: "" })).toBe(true);
+    expect(await wait("Save", { value: "" })).toBe(false);
+    expect(await wait("Save", { toggleState: "Indeterminate" })).toBe(true);
+    expect(await wait("Input", { toggleState: "On" })).toBe(false);
+    field.value = "Case ";
+    expect(await wait("Input", { value: "case" })).toBe(false);
+    field.valueTruncated = true;
+    expect(await wait("Input", { value: "Case " })).toBe(false);
+    field.isEnabled = false;
+    expect(await wait("Input", { absent: true })).toBe(false);
+    field.isOffscreen = true;
+    expect(await wait("Input", { absent: true })).toBe(true);
+    snapshot.truncated = true;
+    expect(await wait("Input", { absent: true })).toBe(false);
+    snapshot.truncated = false;
+    vi.mocked(driver.getUiTree).mockImplementationOnce(async () => {
+      driver.windows = [];
+      return snapshot;
+    });
+    const closed = await client.callTool({ name: "computer_wait",
+      arguments: { ms: 50, untilText: "Input", absent: true, screenshotAfter: false } });
+    expect(closed.structuredContent).toMatchObject({ error: { code: "window_unavailable" } });
+    expect((await client.callTool({ name: "computer_wait", arguments: { ms: 50, value: "" } })).isError).toBe(true);
     await client.close();
   });
 
@@ -627,11 +670,16 @@ describe("Computer Use MCP server", () => {
       return (result.content as Array<{text: string}>)[0].text;
     };
     snapshot.elements[1].value = "hidden-secret";
+    snapshot.elements[1].toggleState = "Indeterminate";
+    snapshot.elements[0].toggleState = "Off";
     expect(await read()).not.toContain("hidden-secret");
     expect(await read()).toContain("Changes (+0, -0)");
     expect(await read("Save")).toContain("Full snapshot");
-    snapshot.elements[0].name = "Done";
+    snapshot.elements[0].toggleState = "On";
     const diff = await read();
+    expect(diff).toContain("toggle=On");
+    expect(diff).toContain("toggle=Off");
+    expect(diff).not.toContain("Indeterminate");
     expect(diff).toContain("Changes (+1, -1)");
     expect(diff).not.toContain("hidden-secret");
     tree.mockResolvedValueOnce({ ...snapshot, truncated: true });

@@ -140,7 +140,7 @@ Use `computer_windows` with `action: "list"` to get the exact ID of a visible, n
 
 `setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire after 60 seconds or the next inspection of that window, including a new page. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
 
-To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. Pass `nextOffset` back as `offset` with the same filters and page size. Each page rescans the current UI, so results can shift. A page contains up to 250 matches. `scanTruncated: true` means the 2,500-node traversal limit prevented a complete scan. Counts cover only the scanned controls.
+To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. Pass `nextOffset` back as `offset` with the same filters and page size. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. `scanTruncated: true` means the 2,500-node traversal limit prevented a complete scan. Counts cover only the scanned controls.
 
 To verify an action, include a condition in the same request.
 
@@ -148,7 +148,18 @@ To verify an action, include a condition in the same request.
 {"windowId":"12345","action":"invoke","ref":"83ac102f-2","verify":{"untilText":"Saved","timeoutMs":3000}}
 ```
 
-`dispatched` confirms the native call completed. `verified` reports whether a visible, enabled accessible name containing the text was observed in that window. Choose a condition that becomes true after the action. An existing match also counts. A timeout sets `timedOut: true`. A failed read returns `verificationError`. In either case inspect the current state before repeating an action. Dry runs skip dispatch and verification.
+Use the same conditions inside `verify` or directly on `computer_wait`. The `untilText` selector matches part of an accessible name, ignoring case. Pick a distinctive name. The selector and state checks must match the same visible, enabled control. Password controls are excluded.
+
+| Condition | Example |
+| --- | --- |
+| Exact field value, including spaces and case | `{"untilText":"Input","value":"Meeting notes"}` |
+| Cleared field | `{"untilText":"Input","value":""}` |
+| Checkbox state, also shown in `computer_ui_tree` diffs | `{"untilText":"Option","toggleState":"On"}` |
+| No visible control with this name | `{"untilText":"Saving","absent":true}` |
+
+Values are limited to 160 characters. Truncated values never satisfy an exact check. Toggle states are `On`, `Off` and `Indeterminate`. Use `absent` on its own with `untilText`. Disabled controls still count as present. A partial scan or closed window cannot confirm disappearance.
+
+`dispatched` confirms the native call completed. `verified` reports whether the condition was observed in that window. Choose a condition that becomes true after the action. An existing match also counts. A timeout sets `timedOut: true`. A failed read returns `verificationError`. In either case inspect the current state before repeating an action. Dry runs skip dispatch and verification.
 
 | Platform | Requirements |
 | --- | --- |
@@ -172,7 +183,7 @@ The tool checks the target app against your allowlist and blocklist and honors d
 | `computer_ui_tree` | Native UI Automation / accessibility tree with `@screen` & `@img` click centers and redacted password fields |
 | `computer_background` | Inspect and operate a window's accessible controls without global mouse or keyboard input |
 | `computer_clipboard` | `get` / `set` system clipboard plain text |
-| `computer_wait` | Wait 50–10000ms or until a named control appears in the target window |
+| `computer_wait` | Wait 50–10000ms or check a named control’s presence, value, toggle state or disappearance |
 
 ---
 

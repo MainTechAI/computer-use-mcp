@@ -34,6 +34,20 @@ fn check_observation(tree: &V, target: &V) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn validate_condition(c: &V) -> Result<()> {
+    let state = c.get("value").is_some() || c.get("toggleState").is_some();
+    ensure!(
+        !(state || c.get("absent").is_some() || c.get("untilText").is_some())
+            || non_empty(&c["untilText"]).is_some(),
+        "Missing non-empty untilText. Supply it with value, toggleState or absent."
+    );
+    ensure!(
+        !state || c["absent"] != true,
+        "Invalid condition. Use absent without value or toggleState."
+    );
+    Ok(())
+}
+
 impl<D: Driver> Session<D> {
     fn active_target(&mut self) -> Result<V> {
         let w = self.read("getActiveWindow")?;
@@ -95,6 +109,9 @@ impl<D: Driver> Session<D> {
                 if el[k].as_str().is_some_and(|s| !s.is_empty()) {
                     write!(out, "{sep}{}", el[k])?;
                 }
+            }
+            if let Some(state) = el["toggleState"].as_str() {
+                write!(out, " (toggle={state})")?;
             }
             if el["isEnabled"] == false {
                 out.push_str(" (disabled)")
@@ -183,8 +200,9 @@ impl<D: Driver> Session<D> {
 
     pub(super) fn wait(&mut self, a: &V, target: Option<&V>) -> Result<V> {
         let ms = a["ms"].as_u64().context("Missing duration")?;
-        if let Some(query) = a["untilText"].as_str() {
-            return self.wait_for_text(target, query, ms);
+        validate_condition(a)?;
+        if a["untilText"].is_string() {
+            return self.wait_for_condition(target, a, ms);
         }
         delay(ms);
         let mut result = json!({"waitedMs":ms});
@@ -195,9 +213,9 @@ impl<D: Driver> Session<D> {
         Ok(result)
     }
 
-    pub(super) fn wait_for_text(&mut self, target: Option<&V>, query: &str, ms: u64) -> Result<V> {
-        let query = query.trim();
-        ensure!(!query.is_empty(), "Expected non-empty untilText");
+    pub(super) fn wait_for_condition(&mut self, target: Option<&V>, c: &V, ms: u64) -> Result<V> {
+        let query = required(c, "untilText")?.trim();
+        let absent = c["absent"] == true;
         self.driver.prepare()?;
         let start = Instant::now();
         let needle = query.to_lowercase();
@@ -205,7 +223,10 @@ impl<D: Driver> Session<D> {
             Some(w) => w.clone(),
             None => self.active_target()?,
         };
-        let p = json!({"windowId":w["id"],"query":query,"maxElements":100});
+        let p = json!({
+            "windowId":w["id"], "query":query, "maxElements":100,
+            "maxDepth":15, "requireComplete":absent
+        });
         loop {
             if target.is_some() {
                 self.refresh_target(&w)?;
@@ -218,19 +239,31 @@ impl<D: Driver> Session<D> {
             let tree = self.driver.call("getUiTree", &p)?;
             check_observation(&tree, &w)?;
             let elapsed = start.elapsed().as_millis() as u64;
-            if let Some(el) = tree["elements"]
+            let elements = tree["elements"]
                 .as_array()
-                .into_iter()
-                .flatten()
-                .find(|el| {
-                    el["isPassword"] != true
-                        && el["isOffscreen"] != true
-                        && el["isEnabled"] == true
-                        && el["name"]
-                            .as_str()
-                            .is_some_and(|s| s.to_lowercase().contains(&needle))
-                })
-            {
+                .context("Missing accessibility elements")?;
+            let found = elements.iter().find(|el| {
+                el["isPassword"] != true
+                    && el["isOffscreen"] != true
+                    && el["name"]
+                        .as_str()
+                        .is_some_and(|s| s.to_lowercase().contains(&needle))
+                    && (absent
+                        || (el["isEnabled"] == true
+                            && (c["value"].is_null()
+                                || (el["valueTruncated"] != true && el["value"] == c["value"]))
+                            && (c["toggleState"].is_null()
+                                || el["toggleState"] == c["toggleState"])))
+            });
+            if absent {
+                if found.is_none() && tree["truncated"] == false && tree["window"].is_object() {
+                    // A disappearing window can yield an empty tree during a long scan.
+                    self.refresh_target(&w)?;
+                    return Ok(
+                        json!({"waitedMs":start.elapsed().as_millis() as u64,"matched":true,"windowId":w["id"]}),
+                    );
+                }
+            } else if let Some(el) = found {
                 return Ok(
                     json!({"waitedMs":elapsed,"matched":true,"windowId":w["id"],"role":el["role"],"screen":el["center"]}),
                 );

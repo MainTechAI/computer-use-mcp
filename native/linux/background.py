@@ -35,6 +35,12 @@ def target_window(window):
     return matches[0]
 
 
+def toggle_state(state):
+    if state.contains(at.STATE_INDETERMINATE):
+        return "Indeterminate"
+    return "On" if state.contains(at.STATE_CHECKED) else "Off"
+
+
 def run(req):
     window, action = req["window"], req["action"]
     queue = deque([(target_window(window), "0")])
@@ -50,9 +56,13 @@ def run(req):
             continue
         state = el.getState()
         if state.contains(at.STATE_DEFUNCT):
+            if req.get("requireComplete"):
+                truncated = True
             continue
         depth = path.count(".")
         descend = action != "tree" or depth < req.get("maxDepth", 6)
+        if not descend and req.get("requireComplete") and el.childCount:
+            truncated = True
         for i in range(el.childCount if descend else 0):
             if visited + len(queue) >= 2500:
                 truncated = True
@@ -80,6 +90,17 @@ def run(req):
                                  isEnabled=state.contains(at.STATE_ENABLED), isOffscreen=offscreen,
                                  bounds=dict(x=rect.x, y=rect.y, width=rect.width, height=rect.height),
                                  center=dict(x=rect.x + rect.width//2, y=rect.y + rect.height//2)))
+            if el.getRole() in (at.ROLE_CHECK_BOX, at.ROLE_TOGGLE_BUTTON, at.ROLE_CHECK_MENU_ITEM):
+                controls[-1]["toggleState"] = toggle_state(state)
+            if state.contains(at.STATE_EDITABLE):
+                try:
+                    field = el.queryText()
+                    count = field.characterCount
+                    controls[-1]["value"] = field.getText(0, min(160, count))
+                    if count > 160:
+                        controls[-1]["valueTruncated"] = True
+                except NotImplementedError:
+                    pass
             continue
         if not all(state.contains(s) for s in (at.STATE_ENABLED, at.STATE_SHOWING, at.STATE_VISIBLE)):
             continue
@@ -105,7 +126,7 @@ def run(req):
         if action == "inspect":
             item = dict(key=key, role=role, name=name, actions=actions)
             if "toggle" in actions:
-                item["value"] = "On" if state.contains(at.STATE_CHECKED) else "Off"
+                item["value"] = toggle_state(state)
             if "setValue" in actions:
                 field = el.queryText()
                 item["value"] = field.getText(0, min(160, field.characterCount))

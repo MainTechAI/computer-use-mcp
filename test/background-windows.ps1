@@ -15,7 +15,7 @@ public class BackgroundFixture : Form {
         Width = 260;
         Height = 190;
         var input = new TextBox { Name = "Input", AccessibleName = "Input", Top = 10 };
-        var button = new Button { Text = "Apply", Top = 40 };
+        var button = new Button { Name = "Apply", Text = "Apply", Top = 40 };
         var check = new CheckBox { Text = "Option", Top = 70 };
         var password = new TextBox { AccessibleName = "Protected", UseSystemPasswordChar = true, Top = 100 };
         Controls.AddRange(new Control[] { input, button, check, password });
@@ -49,6 +49,14 @@ public class DenseFixture : Form {
 $form = New-Object BackgroundFixture
 $dense = New-Object DenseFixture
 $form.Add_Shown({ $dense.Show() })
+# Change another window between inspections without invalidating its refs.
+$form.Controls['Input'].Add_TextChanged({ $dense.Controls[259].Text = "Updated item" })
+$form.Controls['Apply'].Add_Click({
+    $extra = New-Object System.Windows.Forms.Button
+    $extra.Text = "New item"
+    $extra.Top = 340
+    $dense.Controls.Add($extra)
+})
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 45000
 $timer.Add_Tick({ $form.Close() })

@@ -830,6 +830,24 @@
           "minLength": 1,
           "maxLength": 200
         },
+        "value": {
+          "description": "Exact field value on the untilText control, including empty. Never use for credentials.",
+          "type": "string",
+          "maxLength": 160
+        },
+        "toggleState": {
+          "description": "Expected toggle state on the untilText control.",
+          "type": "string",
+          "enum": [
+            "On",
+            "Off",
+            "Indeterminate"
+          ]
+        },
+        "absent": {
+          "description": "Wait for no visible accessible name containing untilText. Cannot combine with value or toggleState.",
+          "type": "boolean"
+        },
         "screenshotAfter": {
           "description": "Return a fresh screenshot after waiting. Default: true.",
           "type": "boolean"
@@ -892,13 +910,31 @@
           "maximum": 2500
         },
         "verify": {
-          "description": "Actions only. Wait for a visible enabled accessible name containing this text in the same window (default 3000ms).",
+          "description": "Actions only. Match a visible enabled accessible name by substring, optionally check state or wait for disappearance in the same window (default 3000ms).",
           "type": "object",
           "properties": {
             "untilText": {
               "type": "string",
               "minLength": 1,
               "maxLength": 200
+            },
+            "value": {
+              "description": "Exact field value on the untilText control, including empty. Never use for credentials.",
+              "type": "string",
+              "maxLength": 160
+            },
+            "toggleState": {
+              "description": "Expected toggle state on the untilText control.",
+              "type": "string",
+              "enum": [
+                "On",
+                "Off",
+                "Indeterminate"
+              ]
+            },
+            "absent": {
+              "description": "Wait for no visible accessible name containing untilText. Cannot combine with value or toggleState.",
+              "type": "boolean"
             },
             "timeoutMs": {
               "type": "integer",
