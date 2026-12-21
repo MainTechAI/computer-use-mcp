@@ -614,11 +614,39 @@ describe("Computer Use MCP server", () => {
     expect(await call({ ...op, verify: { untilText: "Save" } })).toMatchObject({ dispatched: true, verified: true, timedOut: false });
     expect(tree.mock.calls[0][0]?.windowId).toBe("303");
     expect(await call({ ...op, verify: { untilText: "Password", timeoutMs: 50 } }))
-      .toMatchObject({ dispatched: true, verified: false, timedOut: true });
+      .toMatchObject({ dispatched: true, verified: false, timedOut: true, observed: null });
     tree.mockRejectedValueOnce(new Error("worker unavailable"));
     expect(await call({ ...op, verify: { untilText: "Save" } }))
       .toMatchObject({ dispatched: true, verified: false, timedOut: false, verificationError: { code: "operation_failed" } });
     expect(driver.events.filter(e => (e.args as BackgroundRequest).action === "invoke")).toHaveLength(3);
+    await client.close();
+  });
+
+  it("reports the relevant control when a condition is not met", async () => {
+    const { client, driver } = await setupTestPair();
+    const snapshot = await driver.getUiTree();
+    const base = { ...snapshot.elements[0], isEnabled: true, value: undefined };
+    snapshot.elements = [
+      { ...base, role: "Text", name: "Option help" },
+      { ...base, role: "CheckBox", name: "Option old", toggleState: "On", isEnabled: false },
+      { ...base, role: "CheckBox", name: "Option", toggleState: "Off" },
+      { ...base, role: "Edit", name: "Option secret", value: "hunter2", isPassword: true },
+    ];
+    snapshot.truncated = true;
+    vi.spyOn(driver, "getUiTree").mockResolvedValue(snapshot);
+    const observed = async (args: Record<string, unknown>) => {
+      const res = await client.callTool({ name: "computer_wait", arguments: { ms: 50, screenshotAfter: false, ...args } });
+      expect(JSON.stringify(res)).not.toContain("hunter2");
+      const out = JSON.parse((res.content as Array<{text: string}>)[0].text);
+      expect(out).toMatchObject({ matched: false, scanTruncated: true });
+      return out.observed;
+    };
+    expect(await observed({ untilText: "option", toggleState: "On" }))
+      .toEqual({ name: "Option", role: "CheckBox", enabled: true, toggleState: "Off" });
+    expect(await observed({ untilText: "Option old" }))
+      .toEqual({ name: "Option old", role: "CheckBox", enabled: false, toggleState: "On" });
+    expect(await observed({ untilText: "option", absent: true })).toMatchObject({ name: "Option help" });
+    expect(await observed({ untilText: "Option secret" })).toBeNull();
     await client.close();
   });
 

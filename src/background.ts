@@ -23,7 +23,7 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
         untilText: z.string().trim().min(1).max(200),
         ...conditionFields,
         timeoutMs: z.number().int().min(50).max(10000).optional(),
-      }).strict().optional().describe("Actions only. Match a visible enabled accessible name by substring, optionally check state or wait for disappearance in the same window (default 3000ms)."),
+      }).strict().optional().describe("Actions only. Match a visible enabled accessible name by substring, optionally check state or wait for disappearance in the same window (default 3000ms). A failed check returns observed, the state it found."),
       maxControls: z.number().int().min(1).max(250).optional().describe('Only for action="inspect". Maximum matching controls to return (default: 250).'),
     },
     async ({ windowId, action, ref, text, query, roles, maxControls, offset, verify }) => {
@@ -114,7 +114,8 @@ export function registerBackgroundTool(server: McpServer, driver: DesktopDriver,
         if (verify) {
           try {
             const check = await waitForCondition(driver, policy, verify, verify.timeoutMs ?? 3000, target);
-            Object.assign(response, { verified: check.matched, timedOut: !check.matched, waitedMs: check.waitedMs });
+            const { matched, waitedMs, observed, scanTruncated } = check;
+            Object.assign(response, { verified: matched, timedOut: !matched, waitedMs, observed, scanTruncated });
           } catch (e) {
             Object.assign(response, { verified: false, timedOut: false, verificationError: recovery(String(e)) });
           }

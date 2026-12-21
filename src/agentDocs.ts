@@ -48,7 +48,7 @@ export function buildInstructionBlock(): string {
     "",
     `- **Server name:** ${server}`,
     "- **Tools:** `computer_status`, `computer_screenshot`, `computer_zoom`, `computer_mouse`, `computer_keyboard`, `computer_batch`, `computer_windows`, `computer_ui_tree`, `computer_background`, `computer_clipboard`, `computer_wait`",
-    "- **Background control:** Use `computer_windows` to choose the exact window ID, then `computer_background` to inspect, act by ref and inspect again. Do not switch to foreground input without permission.",
+    "- **Background control:** Use `computer_windows` to choose the exact window ID, then `computer_background` to inspect, act by ref and check the result. Narrow `inspect` with `query`, `roles` and `maxControls`. Add `verify: {untilText, value | toggleState | absent, timeoutMs}` to an action to confirm its effect in the same call. On failure read `observed` before repeating anything. `computer_wait` takes the same conditions, and `computer_ui_tree` accepts `diff: true`. These options work even if a cached tool schema omits them. Do not switch to foreground input without permission.",
     `- **When to use:** Use ${server} whenever a task requires inspecting or operating native desktop apps, windows, mouse clicks/drags/scrolls, keyboard shortcuts, or OS UI automation outside the T3 preview browser.`,
     "- **Browser / mobile priority:** For web pages inside T3 Code, still prefer `preview_*` tools first; for iOS/Android simulators, prefer `device_*` tools first.",
     "- **Workflow:**",
@@ -96,7 +96,7 @@ Use the local **\`${T3_SERVER_NAME}\`** MCP server to inspect and control native
 ## Recommended Loop
 
 1. Call \`computer_screenshot\` (or \`computer_status\`) to observe the screen and set the active image coordinate space.
-   For background tasks, list windows and use \`computer_background\` with an exact window ID and \`inspect\`. Use only listed actions. Ask before switching to foreground input. Refs expire after 60 seconds or another inspection of that window. Page with nextOffset as offset. Use verify.untilText to match a control by name. Add value for exact text, toggleState for On, Off or Indeterminate, or absent: true for disappearance. The same conditions work on computer_wait. Never repeat a dispatched action on timeout without checking its effects.
+   For background tasks, list windows and use \`computer_background\` with an exact window ID and \`inspect\`. Use only listed actions. Ask before switching to foreground input. Refs expire after 60 seconds or another inspection of that window. Page with nextOffset as offset. Use verify.untilText to match a control by name. Add value for exact text, toggleState for On, Off or Indeterminate, or absent: true for disappearance. The same conditions work on computer_wait. A failed check returns observed, the current state of the closest matching control, or null if none has that name. Never repeat a dispatched action on timeout without checking its effects.
 2. Target UI elements using coordinates directly from the screenshot (\`coordSpace: "image"\` is default) or inspect exact control centers with \`computer_ui_tree\`.
    Use diff=true for repeated tree reads. If a window image is stale or covered, refresh the screenshot or inspect background controls. Check structuredContent.error for a recovery hint.
 3. For tiny labels or dense controls, call \`computer_zoom\` first, then click inside the zoomed PNG.
