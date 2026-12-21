@@ -809,7 +809,7 @@
   },
   {
     "name": "computer_wait",
-    "description": "Wait a fixed delay or for a visible enabled accessible name. Targets windowId, then the last captured window, otherwise the foreground. Keeps the target for the closing screenshot.",
+    "description": "Wait a fixed delay or for a visible enabled accessible name. Targets windowId, then the last captured window, otherwise the foreground. Keeps the target for the closing screenshot. A timeout returns observed, the state it found.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -910,7 +910,7 @@
           "maximum": 2500
         },
         "verify": {
-          "description": "Actions only. Match a visible enabled accessible name by substring, optionally check state or wait for disappearance in the same window (default 3000ms).",
+          "description": "Actions only. Match a visible enabled accessible name by substring, optionally check state or wait for disappearance in the same window (default 3000ms). A failed check returns observed, the state it found.",
           "type": "object",
           "properties": {
             "untilText": {

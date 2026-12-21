@@ -48,6 +48,30 @@ pub(super) fn validate_condition(c: &V) -> Result<()> {
     Ok(())
 }
 
+// Report the control an unmet condition was checked against, preferring one that
+// is enabled and exposes the requested state. Passwords never reach this point.
+fn observed(matches: &[&V], c: &V) -> V {
+    let relevant = |el: &V| {
+        (c["value"].is_null() || el["value"].is_string())
+            && (c["toggleState"].is_null() || el["toggleState"].is_string())
+    };
+    let Some(el) = matches
+        .iter()
+        .find(|el| el["isEnabled"] == true && relevant(el))
+        .or_else(|| matches.iter().find(|el| relevant(el)))
+        .or_else(|| matches.first())
+    else {
+        return V::Null;
+    };
+    let mut out = json!({"name":el["name"],"role":el["role"],"enabled":el["isEnabled"]});
+    for k in ["value", "valueTruncated", "toggleState"] {
+        if let Some(v) = el.get(k).filter(|v| !v.is_null()) {
+            out[k] = v.clone();
+        }
+    }
+    out
+}
+
 impl<D: Driver> Session<D> {
     fn active_target(&mut self) -> Result<V> {
         let w = self.read("getActiveWindow")?;
@@ -242,18 +266,22 @@ impl<D: Driver> Session<D> {
             let elements = tree["elements"]
                 .as_array()
                 .context("Missing accessibility elements")?;
-            let found = elements.iter().find(|el| {
-                el["isPassword"] != true
-                    && el["isOffscreen"] != true
-                    && el["name"]
-                        .as_str()
-                        .is_some_and(|s| s.to_lowercase().contains(&needle))
-                    && (absent
-                        || (el["isEnabled"] == true
-                            && (c["value"].is_null()
-                                || (el["valueTruncated"] != true && el["value"] == c["value"]))
-                            && (c["toggleState"].is_null()
-                                || el["toggleState"] == c["toggleState"])))
+            let named: Vec<&V> = elements
+                .iter()
+                .filter(|el| {
+                    el["isPassword"] != true
+                        && el["isOffscreen"] != true
+                        && el["name"]
+                            .as_str()
+                            .is_some_and(|s| s.to_lowercase().contains(&needle))
+                })
+                .collect();
+            let found = named.iter().find(|el| {
+                absent
+                    || (el["isEnabled"] == true
+                        && (c["value"].is_null()
+                            || (el["valueTruncated"] != true && el["value"] == c["value"]))
+                        && (c["toggleState"].is_null() || el["toggleState"] == c["toggleState"]))
             });
             if absent {
                 if found.is_none() && tree["truncated"] == false && tree["window"].is_object() {
@@ -269,7 +297,11 @@ impl<D: Driver> Session<D> {
                 );
             }
             if elapsed >= ms {
-                return Ok(json!({"waitedMs":elapsed,"matched":false,"windowId":w["id"]}));
+                let mut out = json!({"waitedMs":elapsed,"matched":false,"windowId":w["id"],"observed":observed(&named, c)});
+                if tree["truncated"] == true {
+                    out["scanTruncated"] = true.into();
+                }
+                return Ok(out);
             }
             delay((ms - elapsed).min(200));
         }

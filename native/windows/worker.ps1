@@ -7,8 +7,6 @@ $WarningPreference = 'SilentlyContinue'
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
 
 $nativeSource = @'
 using System;
@@ -22,7 +20,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Windows.Automation;
 using System.Windows.Forms;
 
 public static class T3ComputerUseNative
@@ -1111,6 +1108,198 @@ public static class T3ComputerUseNative
         };
     }
 
+    // --- UI Automation client ---
+    // The COM client creates elements for native controls several times faster
+    // than the managed System.Windows.Automation wrapper. Members named Slot
+    // are unused and only keep the vtable order.
+    [ComImport, Guid("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomation
+    {
+        int CompareElements(IUIAutomationElement a, IUIAutomationElement b);
+        void Slot1(); void Slot2();
+        IUIAutomationElement ElementFromHandle(IntPtr hwnd);
+        void Slot4(); void Slot5(); void Slot6();
+        IUIAutomationElement ElementFromHandleBuildCache(IntPtr hwnd, IUIAutomationCacheRequest cache);
+        void Slot8(); void Slot9(); void Slot10();
+        IUIAutomationTreeWalker GetControlViewWalker();
+        void Slot12(); void Slot13(); void Slot14(); void Slot15(); void Slot16();
+        IUIAutomationCacheRequest CreateCacheRequest();
+        void Slot18(); void Slot19();
+        [return: MarshalAs(UnmanagedType.IUnknown)]
+        object CreatePropertyCondition(int property, [MarshalAs(UnmanagedType.Struct)] object value);
+    }
+
+    [ComImport, Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationElement
+    {
+        void Slot0();
+        [return: MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)]
+        int[] GetRuntimeId();
+        IUIAutomationElement FindFirst(int scope, [MarshalAs(UnmanagedType.IUnknown)] object condition);
+        void Slot3(); void Slot4(); void Slot5();
+        IUIAutomationElement BuildUpdatedCache(IUIAutomationCacheRequest cache);
+        [return: MarshalAs(UnmanagedType.Struct)]
+        object GetCurrentPropertyValue(int property);
+        void Slot8();
+        [return: MarshalAs(UnmanagedType.Struct)]
+        object GetCachedPropertyValue(int property);
+        void Slot10(); void Slot11(); void Slot12();
+        [return: MarshalAs(UnmanagedType.IUnknown)]
+        object GetCurrentPattern(int pattern);
+    }
+
+    [ComImport, Guid("B32A92B5-BC25-4078-9C08-D7EE95C48E03"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationCacheRequest
+    {
+        void AddProperty(int property);
+    }
+
+    [ComImport, Guid("4042C624-389C-4AFC-A630-9DF854A541FC"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationTreeWalker
+    {
+        IUIAutomationElement GetParentElement(IUIAutomationElement element);
+        IUIAutomationElement GetFirstChildElement(IUIAutomationElement element);
+        void Slot2(); void Slot3(); void Slot4(); void Slot5(); void Slot6();
+        IUIAutomationElement GetFirstChildElementBuildCache(IUIAutomationElement element, IUIAutomationCacheRequest cache);
+        void Slot8();
+        IUIAutomationElement GetNextSiblingElementBuildCache(IUIAutomationElement element, IUIAutomationCacheRequest cache);
+    }
+
+    [ComImport, Guid("FB377FBE-8EA6-46D5-9C73-6499642D3059"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationInvokePattern { void Invoke(); }
+
+    [ComImport, Guid("94CF8058-9B8D-4AB9-8BFD-4CD0A33C8C70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationTogglePattern { void Toggle(); }
+
+    [ComImport, Guid("A8EFA66A-0FDA-421A-9194-38021F3578EA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationSelectionItemPattern { void Select(); }
+
+    [ComImport, Guid("A94CD8B1-0844-4CD6-9D2D-640537AB39E9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationValuePattern { void SetValue([MarshalAs(UnmanagedType.BStr)] string value); }
+
+    // Property and pattern IDs from UIAutomationClient.h.
+    private const int BoundsId = 30001, ProcessId = 30002, ControlTypeId = 30003, NameId = 30005,
+        EnabledId = 30010, AutomationIdId = 30011, ClassNameId = 30012, PasswordId = 30019,
+        HandleId = 30020, OffscreenId = 30022, HasInvokeId = 30031, HasSelectId = 30036,
+        HasToggleId = 30041, HasValueId = 30043, ValueId = 30045, ReadOnlyId = 30046,
+        SelectedId = 30079, ToggleStateId = 30086;
+    private const int InvokePatternId = 10000, ValuePatternId = 10002, SelectionItemPatternId = 10010,
+        TogglePatternId = 10015;
+
+    private static readonly string[] ControlTypes = {
+        "Button", "Calendar", "CheckBox", "ComboBox", "Edit", "Hyperlink", "Image", "ListItem", "List", "Menu",
+        "MenuBar", "MenuItem", "ProgressBar", "RadioButton", "ScrollBar", "Slider", "Spinner", "StatusBar", "Tab",
+        "TabItem", "Text", "ToolBar", "ToolTip", "Tree", "TreeItem", "Custom", "Group", "Thumb", "DataGrid",
+        "DataItem", "Document", "SplitButton", "Window", "Pane", "Header", "HeaderItem", "Table", "TitleBar",
+        "Separator", "SemanticZoom", "AppBar"
+    };
+
+    private static IUIAutomation automation;
+    private static IUIAutomationTreeWalker controlWalker;
+    private static IUIAutomationCacheRequest inspectionCache;
+
+    // Batch metadata with traversal. Field contents and dispatch checks stay live.
+    private static void InitAutomation()
+    {
+        if (automation != null) return;
+        // CUIAutomation8 is available on Windows 8 and later.
+        var client = (IUIAutomation)Activator.CreateInstance(
+            Type.GetTypeFromCLSID(new Guid("E22AD333-B25F-460C-83D0-0581107395C9"), true));
+        controlWalker = client.GetControlViewWalker();
+        inspectionCache = client.CreateCacheRequest();
+        foreach (var id in new[] { BoundsId, ProcessId, ControlTypeId, NameId, EnabledId, AutomationIdId,
+            ClassNameId, PasswordId, HandleId, OffscreenId, HasInvokeId, HasSelectId, HasToggleId, HasValueId,
+            ReadOnlyId, SelectedId, ToggleStateId })
+            inspectionCache.AddProperty(id);
+        automation = client;
+    }
+
+    // One control. Cached for traversal, live for checks before an action.
+    private sealed class Control
+    {
+        public readonly IUIAutomationElement Element;
+        private readonly bool live;
+        public Control(IUIAutomationElement element, bool live) { Element = element; this.live = live; }
+        private object Get(int id)
+        {
+            return live ? Element.GetCurrentPropertyValue(id) : Element.GetCachedPropertyValue(id);
+        }
+        private bool Flag(int id) { var v = Get(id); return v is bool && (bool)v; }
+        private int Number(int id) { var v = Get(id); return v is int ? (int)v : 0; }
+        private string Text(int id) { return Get(id) as string ?? ""; }
+        public string Name { get { return Text(NameId); } }
+        public string AutomationId { get { return Text(AutomationIdId); } }
+        public string ClassName { get { return Text(ClassNameId); } }
+        public int Pid { get { return Number(ProcessId); } }
+        public int Handle { get { return Number(HandleId); } }
+        public int Type { get { return Number(ControlTypeId); } }
+        // Null when an app reports no known control type.
+        public string Role
+        {
+            get
+            {
+                int i = Type - 50000;
+                return i >= 0 && i < ControlTypes.Length ? ControlTypes[i] : null;
+            }
+        }
+        public bool IsPassword { get { return Flag(PasswordId); } }
+        public bool IsEnabled { get { return Flag(EnabledId); } }
+        public bool IsOffscreen { get { return Flag(OffscreenId); } }
+        public bool HasInvoke { get { return Flag(HasInvokeId); } }
+        public bool HasToggle { get { return Flag(HasToggleId); } }
+        public bool HasSelect { get { return Flag(HasSelectId); } }
+        public bool HasValue { get { return Flag(HasValueId); } }
+        public bool IsReadOnly { get { return Flag(ReadOnlyId); } }
+        public bool IsSelected { get { return Flag(SelectedId); } }
+        public string ToggleState
+        {
+            get { int s = Number(ToggleStateId); return s == 0 ? "Off" : s == 1 ? "On" : "Indeterminate"; }
+        }
+        public double[] Bounds { get { return Get(BoundsId) as double[]; } }
+        // Always a separate read, so password contents are never requested.
+        public string Value
+        {
+            get { return IsPassword ? null : Element.GetCurrentPropertyValue(ValueId) as string ?? ""; }
+        }
+    }
+
+    // Chromium and Electron only build the accessibility tree for page content
+    // after a client starts reading the window, and may drop it when idle. The
+    // first scan would otherwise return just the title bar buttons.
+    private static readonly Dictionary<IntPtr, Stopwatch> emptyPages = new Dictionary<IntPtr, Stopwatch>();
+
+    // False when the window hosts web content that is not readable yet.
+    private static bool WaitForWebContent(IntPtr hwnd)
+    {
+        if (FindWindowExW(hwnd, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null) == IntPtr.Zero) return true;
+        Stopwatch failed;
+        // Do not repeat the full wait on every poll of a page that stays empty.
+        bool once = emptyPages.TryGetValue(hwnd, out failed) && failed.ElapsedMilliseconds < 30000;
+        var page = automation.CreatePropertyCondition(AutomationIdId, "RootWebArea");
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                var document = automation.ElementFromHandle(hwnd).FindFirst(4 /* TreeScope_Descendants */, page);
+                if (document != null && controlWalker.GetFirstChildElement(document) != null)
+                {
+                    emptyPages.Remove(hwnd);
+                    return true;
+                }
+            }
+            catch (COMException) { }
+            if (once || elapsed.ElapsedMilliseconds >= 2000) break;
+            Thread.Sleep(50);
+        }
+        if (!once)
+        {
+            if (emptyPages.Count >= 16) emptyPages.Clear();
+            emptyPages[hwnd] = Stopwatch.StartNew();
+        }
+        return false;
+    }
+
     // --- UI Automation Tree ---
     public static Dictionary<string, object> GetUiTree(
         string windowId, string query, string[] roles,
@@ -1128,9 +1317,12 @@ public static class T3ComputerUseNative
         }
 
         var winInfo = BuildWindowInfo(hWnd, GetForegroundWindow());
-        var root = AutomationElement.FromHandle(hWnd);
+        InitAutomation();
         var elements = new List<Dictionary<string, object>>();
-        bool truncated = false;
+        // Content that is still loading cannot prove that a control disappeared.
+        bool truncated = !WaitForWebContent(hWnd) && requireComplete;
+        var root = new Control(automation.ElementFromHandleBuildCache(hWnd, inspectionCache), false);
+        int rootPid = winInfo != null ? (int)winInfo["pid"] : 0;
 
         int depthLimit = Math.Max(1, Math.Min(15, maxDepth > 0 ? maxDepth : 6));
         int elemLimit = Math.Max(1, Math.Min(500, maxElements > 0 ? maxElements : 150));
@@ -1139,8 +1331,7 @@ public static class T3ComputerUseNative
             : null;
         string qLower = string.IsNullOrWhiteSpace(query) ? null : query.Trim().ToLowerInvariant();
 
-        var walker = TreeWalker.ControlViewWalker;
-        var queue = new Queue<Tuple<AutomationElement, int>>();
+        var queue = new Queue<Tuple<Control, int>>();
         queue.Enqueue(Tuple.Create(root, 0));
 
         int nextRef = 1;
@@ -1162,21 +1353,20 @@ public static class T3ComputerUseNative
 
             try
             {
-                var cur = el.Current;
-                bool isOffscreen = cur.IsOffscreen;
+                bool isOffscreen = el.IsOffscreen;
                 if (isOffscreen && !includeOffscreen && depth > 0)
                 {
                     continue;
                 }
 
-                string controlType = cur.ControlType != null ? cur.ControlType.ProgrammaticName.Replace("ControlType.", "") : "Unknown";
-                string name = cur.Name ?? "";
-                string autoId = cur.AutomationId ?? "";
-                bool isPassword = cur.IsPassword;
-                bool isEnabled = cur.IsEnabled;
+                string controlType = el.Role ?? "Unknown";
+                string name = el.Name;
+                string autoId = el.AutomationId;
+                bool isPassword = el.IsPassword;
+                bool isEnabled = el.IsEnabled;
 
-                var rect = cur.BoundingRectangle;
-                bool hasRect = !rect.IsEmpty && !double.IsInfinity(rect.Width) && !double.IsInfinity(rect.Height) && rect.Width > 0 && rect.Height > 0;
+                var rect = el.Bounds;
+                bool hasRect = rect != null && rect.Length == 4 && !double.IsInfinity(rect[2]) && !double.IsInfinity(rect[3]) && rect[2] > 0 && rect[3] > 0;
 
                 string val = null;
                 string toggleState = null;
@@ -1187,19 +1377,13 @@ public static class T3ComputerUseNative
                 }
                 else
                 {
-                    object patternObj;
-                    if (el.TryGetCurrentPattern(ValuePattern.Pattern, out patternObj))
+                    if (el.HasValue)
                     {
-                        var vp = patternObj as ValuePattern;
-                        if (vp != null)
-                        {
-                            string rawVal = vp.Current.Value;
-                            valueTruncated = rawVal != null && rawVal.Length > 160;
-                            val = valueTruncated ? rawVal.Substring(0, 160) + "..." : rawVal;
-                        }
+                        string rawVal = el.Value;
+                        valueTruncated = rawVal.Length > 160;
+                        val = valueTruncated ? rawVal.Substring(0, 160) + "..." : rawVal;
                     }
-                    if (el.TryGetCurrentPattern(TogglePattern.Pattern, out patternObj))
-                        toggleState = ((TogglePattern)patternObj).Current.ToggleState.ToString();
+                    if (el.HasToggle) toggleState = el.ToggleState;
                 }
 
                 bool matchesRole = roleSet == null || roleSet.Contains(controlType.ToLowerInvariant());
@@ -1226,10 +1410,10 @@ public static class T3ComputerUseNative
 
                 if (hasRect && isMeaningful && matchesRole && matchesQuery)
                 {
-                    int bx = (int)Math.Round(rect.X);
-                    int by = (int)Math.Round(rect.Y);
-                    int bw = Math.Max(1, (int)Math.Round(rect.Width));
-                    int bh = Math.Max(1, (int)Math.Round(rect.Height));
+                    int bx = (int)Math.Round(rect[0]);
+                    int by = (int)Math.Round(rect[1]);
+                    int bw = Math.Max(1, (int)Math.Round(rect[2]));
+                    int bh = Math.Max(1, (int)Math.Round(rect[3]));
                     var node = new Dictionary<string, object>
                     {
                         { "ref", nextRef++ },
@@ -1263,12 +1447,11 @@ public static class T3ComputerUseNative
 
                 if (depth < depthLimit || requireComplete)
                 {
-                    var child = walker.GetFirstChild(el);
-                    while (child != null)
+                    var children = depth == 0 ? DirectChildren(el, hWnd, rootPid) : WalkChildren(el);
+                    foreach (var child in children)
                     {
                         if (depth >= depthLimit || visited + queue.Count >= maxVisited) { truncated = true; break; }
                         queue.Enqueue(Tuple.Create(child, depth + 1));
-                        child = walker.GetNextSibling(child);
                     }
                 }
             }
@@ -1288,8 +1471,8 @@ public static class T3ComputerUseNative
     }
 
     // Keep actual UIA objects, never replay a tree index or screen coordinate.
-    private static readonly Dictionary<string, Dictionary<string, AutomationElement>> inspections =
-        new Dictionary<string, Dictionary<string, AutomationElement>>();
+    private static readonly Dictionary<string, Dictionary<string, IUIAutomationElement>> inspections =
+        new Dictionary<string, Dictionary<string, IUIAutomationElement>>();
     private static readonly List<string> inspectionOrder = new List<string>();
 
     // On HWND-backed forms, UIA repeatedly re-discovers every native child even
@@ -1303,7 +1486,7 @@ public static class T3ComputerUseNative
         public IntPtr Root;
         public int Pid;
         public int[] Handles;
-        public AutomationElement[] Elements;
+        public Control[] Elements;
         public Stopwatch Age = Stopwatch.StartNew();
     }
     private static ChildIndex recentChildren;
@@ -1320,33 +1503,45 @@ public static class T3ComputerUseNative
         return handles.ToArray();
     }
 
-    private static IEnumerable<AutomationElement> WalkChildren(AutomationElement parent, TreeWalker walker, CacheRequest cache)
+    // Standard buttons and labels without child windows have no accessible
+    // children. Asking each one anyway dominates repeated scans of dense forms.
+    private static bool IsNativeLeaf(Control el)
     {
-        for (var child = walker.GetFirstChild(parent, cache); child != null; child = walker.GetNextSibling(child, cache))
-            yield return child;
+        if (el.Handle == 0) return false;
+        var cls = el.ClassName.ToLowerInvariant();
+        return (cls == "button" || cls == "static" || cls.StartsWith("windowsforms10.button.") ||
+            cls.StartsWith("windowsforms10.static.")) &&
+            FindWindowExW(new IntPtr(el.Handle), IntPtr.Zero, null, null) == IntPtr.Zero;
     }
 
-    private static IEnumerable<AutomationElement> DirectChildren(AutomationElement root, TreeWalker walker,
-        CacheRequest cache, IntPtr hwnd, int pid)
+    private static IEnumerable<Control> WalkChildren(Control parent)
     {
+        if (IsNativeLeaf(parent)) yield break;
+        for (var child = controlWalker.GetFirstChildElementBuildCache(parent.Element, inspectionCache); child != null;
+            child = controlWalker.GetNextSiblingElementBuildCache(child, inspectionCache))
+            yield return new Control(child, false);
+    }
+
+    private static IEnumerable<Control> DirectChildren(Control root, IntPtr hwnd, int pid)
+    {
+        // Reading another window must not discard this window's list.
         var previous = recentChildren;
-        recentChildren = null;
-        var cls = root.Cached.ClassName ?? "";
+        if (previous != null && previous.Root == hwnd) recentChildren = null;
+        var cls = root.ClassName;
         bool native = cls == "#32770" || cls.StartsWith("WindowsForms10.Window.", StringComparison.OrdinalIgnoreCase);
         var handles = native ? NativeChildren(hwnd) : null;
         if (handles == null || handles.Length < 32)
-            return WalkChildren(root, walker, cache);
+            return WalkChildren(root);
         if (previous != null && previous.Root == hwnd && previous.Pid == pid &&
             previous.Age.ElapsedMilliseconds < 15000 && previous.Handles.SequenceEqual(handles))
         {
             try
             {
-                var refreshed = new List<AutomationElement>();
+                var refreshed = new List<Control>();
                 foreach (var old in previous.Elements)
                 {
-                    var current = old.GetUpdatedCache(cache);
-                    if (current.Cached.NativeWindowHandle != old.Cached.NativeWindowHandle ||
-                        current.Cached.ProcessId != pid || current.Cached.ControlType != old.Cached.ControlType)
+                    var current = new Control(old.Element.BuildUpdatedCache(inspectionCache), false);
+                    if (current.Handle != old.Handle || current.Pid != pid || current.Type != old.Type)
                         break;
                     refreshed.Add(current);
                 }
@@ -1356,61 +1551,34 @@ public static class T3ComputerUseNative
                     return refreshed;
                 }
             }
-            catch (ElementNotAvailableException) { }
             catch (InvalidOperationException) { }
             catch (COMException) { }
         }
         // Keep the 2,500-node limit, including the root and one lookahead for truncation.
-        var children = WalkChildren(root, walker, cache).Take(2500).ToArray();
+        var children = WalkChildren(root).Take(2500).ToArray();
         // Virtualized lists and mixed native/virtual content always use the walker.
         if (children.Length < 2500 &&
-            children.All(e => e.Cached.ProcessId == pid && !e.Cached.IsPassword &&
-                (e.Cached.NativeWindowHandle != 0 || e.Cached.ControlType == ControlType.TitleBar)) &&
-            children.Select(e => e.Cached.NativeWindowHandle).Where(h => h != 0).SequenceEqual(handles))
+            children.All(e => e.Pid == pid && !e.IsPassword && (e.Handle != 0 || e.Role == "TitleBar")) &&
+            children.Select(e => e.Handle).Where(h => h != 0).SequenceEqual(handles))
             recentChildren = new ChildIndex { Root = hwnd, Pid = pid, Handles = handles, Elements = children };
         return children;
     }
 
-    // Batch metadata with traversal. Field contents and dispatch checks stay live.
-    private static CacheRequest InspectionCache()
+    private static string ControlKey(Control el)
     {
-        var request = new CacheRequest();
-        request.TreeScope = TreeScope.Element;
-        request.Add(AutomationElement.NativeWindowHandleProperty);
-        request.Add(AutomationElement.ClassNameProperty);
-        request.Add(AutomationElement.ProcessIdProperty);
-        request.Add(AutomationElement.IsPasswordProperty);
-        request.Add(AutomationElement.IsEnabledProperty);
-        request.Add(AutomationElement.IsOffscreenProperty);
-        request.Add(AutomationElement.ControlTypeProperty);
-        request.Add(AutomationElement.NameProperty);
-        request.Add(AutomationElement.AutomationIdProperty);
-        request.Add(InvokePattern.Pattern);
-        request.Add(TogglePattern.Pattern);
-        request.Add(SelectionItemPattern.Pattern);
-        request.Add(ValuePattern.Pattern);
-        return request;
-    }
-
-    private static string ControlKey(AutomationElement el, bool cached, out string role)
-    {
-        var c = cached ? el.Cached : el.Current;
         // File Explorer can expose actionable elements without a UIA type.
         // Skip them during inspection and reject refs that lose their identity.
-        var type = c.ControlType;
-        var runtimeId = el.GetRuntimeId();
-        if (type == null || runtimeId == null || runtimeId.Length == 0)
+        var runtimeId = el.Element.GetRuntimeId();
+        if (el.Role == null || runtimeId == null || runtimeId.Length == 0)
             throw new InvalidOperationException("Background control has no stable identity.");
-        var automationId = c.AutomationId ?? "";
-        role = type.ProgrammaticName.Replace("ControlType.", "");
-        return string.Join(".", runtimeId) + ":" + type.Id + ":" +
-            automationId.Length + ":" + automationId + ":" + c.Name;
+        var automationId = el.AutomationId;
+        return string.Join(".", runtimeId) + ":" + el.Type + ":" +
+            automationId.Length + ":" + automationId + ":" + el.Name;
     }
 
-    private static bool CanUse(AutomationElement el, int pid)
+    private static bool CanUse(Control el, int pid)
     {
-        var c = el.Current;
-        return c.ProcessId == pid && c.IsEnabled && !c.IsOffscreen && !c.IsPassword;
+        return el.Pid == pid && el.IsEnabled && !el.IsOffscreen && !el.IsPassword;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -1431,9 +1599,9 @@ public static class T3ComputerUseNative
     private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId,
         ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible accessible);
 
-    private static bool PressBackgroundButton(AutomationElement target, IntPtr root)
+    private static bool PressBackgroundButton(Control target, IntPtr root)
     {
-        var child = new IntPtr(target.Current.NativeWindowHandle);
+        var child = new IntPtr(target.Handle);
         if (!IsChild(root, child)) return false;
         var name = new StringBuilder(256);
         GetClassNameW(child, name, name.Capacity);
@@ -1459,49 +1627,50 @@ public static class T3ComputerUseNative
         return true;
     }
 
-    private static bool IsItemContainerType(ControlType type)
+    private static bool IsItemContainerType(string role)
     {
-        return type == ControlType.ListItem || type == ControlType.TreeItem || type == ControlType.DataItem;
+        return role == "ListItem" || role == "TreeItem" || role == "DataItem";
     }
 
-    private static bool AllowsBackgroundSetValue(ControlType type, bool insideItem)
+    private static bool AllowsBackgroundSetValue(string role, bool insideItem)
     {
-        if (insideItem || type == null) return false;
-        if (IsItemContainerType(type) || type == ControlType.ScrollBar) return false;
-        return true;
+        return !insideItem && role != null && role != "ScrollBar" && !IsItemContainerType(role);
     }
 
-    private static bool HasItemContainerAncestor(AutomationElement target, IntPtr root, TreeWalker walker)
+    private static bool HasItemContainerAncestor(Control target, IUIAutomationElement root)
     {
-        var rootEl = AutomationElement.FromHandle(root);
-        var cur = target;
+        var cur = target.Element;
         for (int i = 0; i < 32 && cur != null; i++)
         {
-            if (IsItemContainerType(cur.Current.ControlType)) return true;
-            if (Automation.Compare(rootEl, cur)) break;
-            cur = walker.GetParent(cur);
+            if (IsItemContainerType(new Control(cur, true).Role)) return true;
+            if (automation.CompareElements(root, cur) != 0) break;
+            cur = controlWalker.GetParentElement(cur);
         }
         return false;
     }
 
-    private static void SetBackgroundValue(AutomationElement target, IntPtr root, string text)
+    private static object RequirePattern(Control target, int pattern, string action)
     {
-        var c = target.Current;
-        if (!AllowsBackgroundSetValue(c.ControlType, false) || HasItemContainerAncestor(target, root, TreeWalker.ControlViewWalker))
+        var found = target.Element.GetCurrentPattern(pattern);
+        if (found == null)
+            throw new InvalidOperationException("Control no longer supports '" + action + "'. Inspect this window again.");
+        return found;
+    }
+
+    private static void SetBackgroundValue(Control target, IUIAutomationElement rootElement, IntPtr root, string text)
+    {
+        if (!AllowsBackgroundSetValue(target.Role, false) || HasItemContainerAncestor(target, rootElement))
             throw new InvalidOperationException("Refusing setValue on list, tree, data item, or scrollbar controls to avoid unintended inline edits or file renames.");
-        object pattern;
-        if (!target.TryGetCurrentPattern(ValuePattern.Pattern, out pattern) || pattern == null)
-            throw new InvalidOperationException("Control no longer supports 'setValue'. Inspect this window again.");
-        var vp = (ValuePattern)pattern;
-        if (vp.Current.IsReadOnly || c.IsPassword)
+        var vp = (IUIAutomationValuePattern)RequirePattern(target, ValuePatternId, "setValue");
+        if (target.IsReadOnly || target.IsPassword)
             throw new InvalidOperationException("Protected or read-only field.");
         // The standard Edit UIA provider calls SetFocus before setting a value.
         // WM_SETTEXT updates just that specific Edit child without activating it.
-        var child = new IntPtr(c.NativeWindowHandle);
+        var child = new IntPtr(target.Handle);
         var name = new StringBuilder(256);
         GetClassNameW(child, name, name.Capacity);
         var cls = name.ToString().ToLowerInvariant();
-        if (c.ControlType == ControlType.Edit && IsChild(root, child) &&
+        if (target.Role == "Edit" && IsChild(root, child) &&
             (cls == "edit" || cls.StartsWith("windowsforms10.edit.") || cls.StartsWith("richedit")))
         {
             IntPtr result;
@@ -1524,10 +1693,6 @@ public static class T3ComputerUseNative
         GetWindowThreadProcessId(hwnd, out currentPid);
         if (!IsWindowVisible(hwnd) || (int)currentPid != pid)
             return new InvalidOperationException("Background window changed or is no longer visible. Inspect again.");
-        if (ex is ElementNotAvailableException)
-            return new InvalidOperationException("Window or control is no longer available (it may have closed or re-rendered). Inspect this window again.");
-        if (ex is ElementNotEnabledException)
-            return new InvalidOperationException("Control is currently disabled and cannot accept '" + action + "'. Inspect this window again.");
         if (ex is UnauthorizedAccessException)
             return new InvalidOperationException("Access denied by Windows UI Automation (the target window may be elevated/administrator).");
         if (ex is TimeoutException)
@@ -1578,23 +1743,21 @@ public static class T3ComputerUseNative
             throw new InvalidOperationException("Background window changed since inspection. Inspect again.");
         try
         {
-            var root = AutomationElement.FromHandle(hwnd);
-            var walker = TreeWalker.ControlViewWalker;
+            InitAutomation();
             if (action == "inspect")
             {
                 inspections.Remove(id);
                 inspectionOrder.Remove(id);
-                var page = new Dictionary<string, AutomationElement>();
+                var page = new Dictionary<string, IUIAutomationElement>();
                 var wanted = new HashSet<string>((roles ?? new string[0]).Select(s => s.Trim()).Where(s => s.Length > 0), StringComparer.OrdinalIgnoreCase);
                 query = (query ?? "").Trim();
                 int totalControls = 0, matchedControls = 0;
                 if (limit < 1 || limit > 250) limit = 250;
                 var controls = new List<Dictionary<string, object>>();
-                var queue = new Queue<Tuple<AutomationElement, bool>>();
-                var cache = InspectionCache();
-                queue.Enqueue(Tuple.Create(root.GetUpdatedCache(cache), false));
+                bool truncated = !WaitForWebContent(hwnd);
+                var queue = new Queue<Tuple<Control, bool>>();
+                queue.Enqueue(Tuple.Create(new Control(automation.ElementFromHandleBuildCache(hwnd, inspectionCache), false), false));
                 int visited = 0;
-                bool truncated = false;
                 while (queue.Count > 0)
                 {
                     var node = queue.Dequeue();
@@ -1603,42 +1766,38 @@ public static class T3ComputerUseNative
                     visited++;
                     try
                     {
-                        var cur = el.Cached;
-                        if (cur.IsPassword) continue;
-                        bool childInsideItem = insideItem || IsItemContainerType(cur.ControlType);
-                        var children = visited == 1 ? DirectChildren(el, walker, cache, hwnd, pid)
-                            : WalkChildren(el, walker, cache);
+                        if (el.IsPassword) continue;
+                        string role = el.Role;
+                        bool childInsideItem = insideItem || IsItemContainerType(role);
+                        var children = visited == 1 ? DirectChildren(el, hwnd, pid) : WalkChildren(el);
                         foreach (var child in children)
                         {
                             if (visited + queue.Count >= 2500) { truncated = true; break; }
                             queue.Enqueue(Tuple.Create(child, childInsideItem));
                         }
-                        if (cur.ProcessId != pid || !cur.IsEnabled || cur.IsOffscreen || cur.ControlType == null) continue;
+                        if (el.Pid != pid || !el.IsEnabled || el.IsOffscreen || role == null) continue;
                         var actions = new List<string>();
-                        object pattern;
                         string value = null;
-                        if (el.TryGetCachedPattern(InvokePattern.Pattern, out pattern)) actions.Add("invoke");
-                        if (el.TryGetCachedPattern(TogglePattern.Pattern, out pattern))
+                        if (el.HasInvoke) actions.Add("invoke");
+                        if (el.HasToggle)
                         {
                             actions.Add("toggle");
-                            value = ((TogglePattern)pattern).Current.ToggleState.ToString();
+                            value = el.ToggleState;
                         }
-                        if (el.TryGetCachedPattern(SelectionItemPattern.Pattern, out pattern))
+                        if (el.HasSelect)
                         {
                             actions.Add("select");
-                            value = ((SelectionItemPattern)pattern).Current.IsSelected.ToString();
+                            value = el.IsSelected.ToString();
                         }
-                        if (el.TryGetCachedPattern(ValuePattern.Pattern, out pattern))
+                        if (el.HasValue)
                         {
-                            var vp = ((ValuePattern)pattern).Current;
-                            if (!vp.IsReadOnly && AllowsBackgroundSetValue(cur.ControlType, insideItem))
+                            if (!el.IsReadOnly && AllowsBackgroundSetValue(role, insideItem))
                                 actions.Add("setValue");
-                            value = vp.Value;
+                            value = el.Value;
                         }
                         if (actions.Count == 0) continue;
-                        string role;
-                        string token = ControlKey(el, true, out role);
-                        var name = (string.IsNullOrEmpty(cur.Name) ? cur.AutomationId : cur.Name) ?? "";
+                        string token = ControlKey(el);
+                        var name = string.IsNullOrEmpty(el.Name) ? el.AutomationId : el.Name;
                         totalControls++;
                         if (wanted.Count != 0 && !wanted.Contains(role)) continue;
                         if (query.Length > 0 && name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
@@ -1650,10 +1809,9 @@ public static class T3ComputerUseNative
                             { "name", name }, { "actions", actions }
                         };
                         if (value != null) item["value"] = value.Substring(0, Math.Min(value.Length, 160));
-                        page[token] = el;
+                        page[token] = el.Element;
                         controls.Add(item);
                     }
-                    catch (ElementNotAvailableException) { }
                     catch (InvalidOperationException) { }
                     catch (COMException) { }
                 }
@@ -1667,41 +1825,33 @@ public static class T3ComputerUseNative
                 return new { controls, truncated, totalControls, matchedControls };
             }
 
-            AutomationElement target;
-            string targetRole;
-            Dictionary<string, AutomationElement> background;
-            if (!inspections.TryGetValue(id, out background) || !background.TryGetValue(key, out target) || !CanUse(target, pid) || ControlKey(target, false, out targetRole) != key)
+            Dictionary<string, IUIAutomationElement> background;
+            IUIAutomationElement element;
+            if (!inspections.TryGetValue(id, out background) || !background.TryGetValue(key, out element))
                 throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
-            var parent = target;
-            for (int i = 0; i < 64 && parent != null && !Automation.Compare(root, parent); i++)
-                parent = walker.GetParent(parent);
-            if (parent == null || !Automation.Compare(root, parent))
+            var target = new Control(element, true);
+            if (!CanUse(target, pid) || ControlKey(target) != key)
+                throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
+            var root = automation.ElementFromHandle(hwnd);
+            var parent = element;
+            for (int i = 0; i < 64 && parent != null && automation.CompareElements(root, parent) == 0; i++)
+                parent = controlWalker.GetParentElement(parent);
+            if (parent == null || automation.CompareElements(root, parent) == 0)
                 throw new InvalidOperationException("Control no longer belongs to this window. Inspect again.");
-            object pat;
             switch (action)
             {
                 case "invoke":
                     if (!PressBackgroundButton(target, hwnd))
-                    {
-                        if (!target.TryGetCurrentPattern(InvokePattern.Pattern, out pat) || pat == null)
-                            throw new InvalidOperationException("Control no longer supports 'invoke'. Inspect this window again.");
-                        ((InvokePattern)pat).Invoke();
-                    }
+                        ((IUIAutomationInvokePattern)RequirePattern(target, InvokePatternId, action)).Invoke();
                     break;
                 case "toggle":
                     if (!PressBackgroundButton(target, hwnd))
-                    {
-                        if (!target.TryGetCurrentPattern(TogglePattern.Pattern, out pat) || pat == null)
-                            throw new InvalidOperationException("Control no longer supports 'toggle'. Inspect this window again.");
-                        ((TogglePattern)pat).Toggle();
-                    }
+                        ((IUIAutomationTogglePattern)RequirePattern(target, TogglePatternId, action)).Toggle();
                     break;
                 case "select":
-                    if (!target.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pat) || pat == null)
-                        throw new InvalidOperationException("Control no longer supports 'select'. Inspect this window again.");
-                    ((SelectionItemPattern)pat).Select();
+                    ((IUIAutomationSelectionItemPattern)RequirePattern(target, SelectionItemPatternId, action)).Select();
                     break;
-                case "setValue": SetBackgroundValue(target, hwnd, text); break;
+                case "setValue": SetBackgroundValue(target, root, hwnd, text); break;
                 default: throw new InvalidOperationException("Unsupported background action.");
             }
             return new { dispatched = true };
@@ -1747,9 +1897,6 @@ Add-Type -TypeDefinition $nativeSource -ReferencedAssemblies @(
     'System.Drawing',
     'System.Windows.Forms',
     'Accessibility',
-    'UIAutomationClient',
-    'UIAutomationTypes',
-    'WindowsBase',
     'System.Core'
 )
 

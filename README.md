@@ -140,7 +140,7 @@ Use `computer_windows` with `action: "list"` to get the exact ID of a visible, n
 
 `setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire after 60 seconds or the next inspection of that window, including a new page. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
 
-To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. Pass `nextOffset` back as `offset` with the same filters and page size. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. `scanTruncated: true` means the 2,500-node traversal limit prevented a complete scan. Counts cover only the scanned controls.
+To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. Pass `nextOffset` back as `offset` with the same filters and page size. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. `scanTruncated: true` means the scan is incomplete, either because it reached the 2,500-node limit or because web content was still loading. Chromium and Electron apps build their accessibility tree only once something reads the window, so on Windows the first scan can wait up to two seconds for page content. Counts cover only the scanned controls.
 
 To verify an action, include a condition in the same request.
 
@@ -159,7 +159,7 @@ Use the same conditions inside `verify` or directly on `computer_wait`. The `unt
 
 Values are limited to 160 characters. Truncated values never satisfy an exact check. Toggle states are `On`, `Off` and `Indeterminate`. Use `absent` on its own with `untilText`. Disabled controls still count as present. A partial scan or closed window cannot confirm disappearance.
 
-`dispatched` confirms the native call completed. `verified` reports whether the condition was observed in that window. Choose a condition that becomes true after the action. An existing match also counts. A timeout sets `timedOut: true`. A failed read returns `verificationError`. In either case inspect the current state before repeating an action. Dry runs skip dispatch and verification.
+`dispatched` confirms the native call completed. `verified` reports whether the condition was observed in that window. Choose a condition that becomes true after the action. An existing match also counts. A timeout sets `timedOut: true` and returns `observed`, the current name, role, enabled state, value and toggle state of the closest matching control, or `null` if no visible control has that name. A failed read returns `verificationError`. In either case inspect the current state before repeating an action. Dry runs skip dispatch and verification.
 
 | Platform | Requirements |
 | --- | --- |
@@ -167,7 +167,7 @@ Values are limited to 160 characters. Truncated values never satisfy an exact ch
 | macOS | Swift, Accessibility and Screen Recording access. The window needs a unique title and frame match. |
 | Linux | X11, `wmctrl`, `xdotool`, Python 3 and `python3-pyatspi`. The app must expose AT-SPI controls and a unique title within its process. Wayland sessions are unsupported for this tool. |
 
-The tool checks the target app against your allowlist and blocklist and honors dry-run and the emergency corner. Never enter credentials. Custom canvases, hover, drag and arbitrary keyboard shortcuts are outside this mode. An app can still raise a dialog or activate itself. `focusChanged` and `cursorChanged` compare observations before and after the action, including your own activity. Neither is reset automatically.
+The tool checks the target app against your allowlist and blocklist and honors dry-run and the emergency corner. Never enter credentials. Custom canvases, hover, drag and arbitrary keyboard shortcuts are outside this mode. An app can still raise a dialog or activate itself. Chromium and Electron apps come to the front when `setValue` edits a field. `focusChanged` and `cursorChanged` compare observations before and after the action, including your own activity. Neither is reset automatically.
 
 ## Exposed MCP Tools (11)
 
@@ -215,7 +215,7 @@ npm run doctor      # Live native OS driver & screenshot self-test
 
 ## License
 
-MIT
+[MIT](LICENSE)
 
 
 ### When a thread cannot see desktop tools

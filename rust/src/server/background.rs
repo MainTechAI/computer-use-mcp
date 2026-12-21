@@ -210,6 +210,11 @@ impl<D: Driver> Session<D> {
                     result["verified"] = check["matched"].clone();
                     result["timedOut"] = (check["matched"] != true).into();
                     result["waitedMs"] = check["waitedMs"].clone();
+                    for k in ["observed", "scanTruncated"] {
+                        if let Some(v) = check.get(k) {
+                            result[k] = v.clone();
+                        }
+                    }
                 }
                 Err(e) => {
                     result["verified"] = false.into();

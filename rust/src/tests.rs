@@ -596,6 +596,12 @@ fn verified_actions_keep_other_window_refs_and_never_redispatch() {
     assert_eq!(timeout["timedOut"], true);
     assert_eq!(timeout["dispatched"], true);
     assert_eq!(timeout["verified"], false);
+    assert_eq!(timeout["observed"], V::Null);
+    op["verify"] = json!({"untilText":"Apply","toggleState":"On","timeoutMs":50});
+    let unmet = data(&mut p, "background", op.clone());
+    assert_eq!(unmet["verified"], false);
+    assert_eq!(unmet["observed"]["name"], "Apply");
+    op["verify"] = json!({"untilText":"private","timeoutMs":50});
     f.borrow_mut().tree = Some(json!({"window":{"id":"9","pid":88},"elements":[]}));
     let replaced = data(&mut p, "background", op.clone());
     assert_eq!(replaced["dispatched"], true);
@@ -618,7 +624,7 @@ fn verified_actions_keep_other_window_refs_and_never_redispatch() {
         "background",
         json!({"windowId":"9","action":"inspect","verify":{"untilText":"A"}}),
     );
-    assert_eq!(f.borrow().sent.len(), 3);
+    assert_eq!(f.borrow().sent.len(), 4);
 }
 
 #[test]
@@ -675,6 +681,41 @@ fn wait_checks_state_on_one_control_and_needs_complete_reads_for_absence() {
     snapshot["truncated"] = true.into();
     check(&snapshot, gone, false);
     denied(&mut p, "wait", json!({"ms":50,"value":""}));
+}
+
+#[test]
+fn unmet_conditions_report_the_relevant_control() {
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().tree = Some(
+        json!({"window":{"id":"5","pid":14},"truncated":true,"elements":[
+            {"role":"Text","name":"Option help","isEnabled":true},
+            {"role":"CheckBox","name":"Option old","toggleState":"On","isEnabled":false},
+            {"role":"CheckBox","name":"Option","toggleState":"Off","isEnabled":true},
+            {"role":"Edit","name":"Option secret","isPassword":true,"value":"hunter2","isEnabled":true}
+        ]}),
+    );
+    let mut wait = |mut c: V| {
+        c["ms"] = 50.into();
+        c["screenshotAfter"] = false.into();
+        let result = data(&mut p, "wait", c);
+        assert_eq!(result["matched"], false);
+        assert_eq!(result["scanTruncated"], true);
+        assert!(!result.to_string().contains("hunter2"));
+        result["observed"].clone()
+    };
+    assert_eq!(
+        wait(json!({"untilText":"option","toggleState":"On"})),
+        json!({"name":"Option","role":"CheckBox","enabled":true,"toggleState":"Off"})
+    );
+    assert_eq!(
+        wait(json!({"untilText":"Option old"})),
+        json!({"name":"Option old","role":"CheckBox","enabled":false,"toggleState":"On"})
+    );
+    assert_eq!(
+        wait(json!({"untilText":"option","absent":true}))["name"],
+        "Option help"
+    );
+    assert_eq!(wait(json!({"untilText":"Option secret"})), V::Null);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 import { assertTargetWindowAllowed, type SafetyPolicyConfig } from "./policy.js";
 import { z } from "zod";
-import type { DesktopDriver, WindowInfo } from "./types.js";
+import type { DesktopDriver, Point, UiElementNode, WindowInfo } from "./types.js";
 
 export function recovery(message: string) {
   const cases: [RegExp, string, string][] = [
@@ -54,8 +54,26 @@ export function validateCondition(c: Condition) {
   if (state && c.absent) throw new Error("Invalid condition. Use absent without value or toggleState.");
 }
 
+// Report the control an unmet condition was checked against, preferring one that
+// is enabled and exposes the requested state. Passwords never reach this point.
+function observed(matches: UiElementNode[], { value, toggleState }: Condition) {
+  const relevant = (el: UiElementNode) => (value === undefined || typeof el.value === "string") &&
+    (toggleState === undefined || el.toggleState !== undefined);
+  const el = matches.find(m => m.isEnabled && relevant(m)) ?? matches.find(relevant) ?? matches[0];
+  if (!el) return null;
+  return {
+    name: el.name, role: el.role, enabled: el.isEnabled,
+    ...(typeof el.value === "string" && { value: el.value }),
+    ...(el.valueTruncated && { valueTruncated: true }),
+    ...(el.toggleState && { toggleState: el.toggleState }),
+  };
+}
+
 export async function waitForCondition(driver: DesktopDriver, policy: SafetyPolicyConfig,
-  condition: Condition, ms: number, pinned?: WindowInfo) {
+  condition: Condition, ms: number, pinned?: WindowInfo): Promise<{
+    waitedMs: number; matched: boolean; windowId: string; role?: string; screen?: Point;
+    observed?: ReturnType<typeof observed>; scanTruncated?: boolean;
+  }> {
   const { untilText: query, value, toggleState, absent } = condition;
   if (!query) throw new Error("Supply untilText.");
   const start = performance.now();
@@ -72,10 +90,11 @@ export async function waitForCondition(driver: DesktopDriver, policy: SafetyPoli
     }
     const tree = await driver.getUiTree({ windowId: target.id, query, maxElements: 100, maxDepth: 15, requireComplete: absent });
     checkObservation(tree.window, target);
-    const match = tree.elements.find(el => !el.isPassword && !el.isOffscreen &&
-      el.name.toLowerCase().includes(needle) && (absent || (el.isEnabled &&
-        (value === undefined || (!el.valueTruncated && el.value === value)) &&
-        (toggleState === undefined || el.toggleState === toggleState))));
+    const named = tree.elements.filter(el => !el.isPassword && !el.isOffscreen &&
+      el.name.toLowerCase().includes(needle));
+    const match = named.find(el => absent || (el.isEnabled &&
+      (value === undefined || (!el.valueTruncated && el.value === value)) &&
+      (toggleState === undefined || el.toggleState === toggleState)));
     const waitedMs = Math.round(performance.now() - start);
     if (absent) {
       if (!match && tree.truncated === false) {
@@ -86,7 +105,12 @@ export async function waitForCondition(driver: DesktopDriver, policy: SafetyPoli
     } else if (match) {
       return { waitedMs, matched: true, windowId: target.id, role: match.role, screen: match.center };
     }
-    if (waitedMs >= ms) return { waitedMs, matched: false, windowId: target.id };
+    if (waitedMs >= ms) {
+      return {
+        waitedMs, matched: false, windowId: target.id, observed: observed(named, condition),
+        ...(tree.truncated && { scanTruncated: true }),
+      };
+    }
     await new Promise(resolve => setTimeout(resolve, Math.min(ms - waitedMs, 200)));
   }
 }

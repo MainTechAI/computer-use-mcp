@@ -1188,7 +1188,7 @@ export function createComputerUseServer(options: ComputerUseServerOptions): McpS
   // 10. computer_wait
   server.tool(
     "computer_wait",
-    "Wait a fixed delay or for a visible enabled accessible name. Targets windowId, then the last captured window, otherwise the foreground. Keeps the target for the closing screenshot.",
+    "Wait a fixed delay or for a visible enabled accessible name. Targets windowId, then the last captured window, otherwise the foreground. Keeps the target for the closing screenshot. A timeout returns observed, the state it found.",
     {
       windowId: z.string().trim().min(1).optional().describe("Wait and capture this exact window without focusing it."),
       ms: z.number().int().min(50).max(10000).describe("Wait duration in milliseconds."),

@@ -82,6 +82,8 @@ try {
       assert.match(changes, /Changes \(\+1, -1\)/);
       assert.match(changes, /- .*toggle=Off/);
       assert.match(changes, /\+ .*toggle=On/);
+      const unmet = await call("computer_wait", { windowId, untilText: "Option", toggleState: "Off", ms: 50, screenshotAfter: false });
+      assert.deepEqual(unmet.observed, { name: "Option", role: "CheckBox", enabled: true, toggleState: "On" });
     }
     assert.equal(result.dispatched, true);
     assert.equal(result.focusChanged, false, action + " changed focus");
