@@ -21,7 +21,7 @@ Verify that the output shows `"dpiAware": true`, your display count and a captur
 
 ### Register in T3 Code
 
-Use `desktop-control` as the server name. If you registered this project as `computer-use`, [update the existing registration](../README.md#install-in-t3-code) to avoid a name conflict in Claude Code.
+Use `desktop-control` as the server name. If you registered this project as `computer-use`, [update the existing registration](REFERENCE.md#upgrading-from-the-node-version) to avoid a name conflict in Claude Code.
 
 1. In **Settings → Tools → Add MCP Server**, enter the name `desktop-control`, the command `<repo>/rust/target/release/desktop-control` (`.exe` on Windows) and no arguments.
 2. Ask a T3 Code agent to register `desktop-control` with `t3_mcp_server_update` for the environment or a single `projectId`.

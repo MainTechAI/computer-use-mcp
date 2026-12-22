@@ -1,0 +1,155 @@
+# Reference
+
+Everything the [README](../README.md) leaves out.
+
+- [Tools](#tools)
+- [Environment variables](#environment-variables)
+- [Platform support](#platform-support)
+- [Background control](#background-control)
+- [Waiting, coordinates and diffs](#waiting-coordinates-and-diffs)
+- [Agent instructions and skill](#agent-instructions-and-skill)
+- [Troubleshooting](#troubleshooting)
+
+## Tools
+
+| Tool | Purpose |
+| --- | --- |
+| `computer_status` | Displays, DPI scale factors, virtual desktop bounds, cursor position, active window, OS permissions, safety policy |
+| `computer_screenshot` | Capture primary display, specific display, all displays, or a window (`text` metadata → `image` content block) |
+| `computer_zoom` | Crop and capture `[x1, y1, x2, y2]` at full native PNG resolution and re-anchor coordinate space |
+| `computer_mouse` | `move`, `click`/`left_click`, `right_click`, `middle_click`, `double_click`, `triple_click`, `down`, `up`, `drag`, `scroll` |
+| `computer_keyboard` | `type` (Unicode-safe), `press` (keys & chords like `ctrl+shift+p`, `alt+tab`, `win+r`), `down`, `up`, `hold` |
+| `computer_batch` | Run up to 20 sequential actions (`focus_window`, `move`, `click`, `drag`, `scroll`, `type`, `press`, `wait`) + optional closing screenshot |
+| `computer_windows` | `list`, `active`, `focus`, `minimize`, `maximize`, `restore`, `resize`, `close`, `launch` (matches by `windowId`, `title`, or `processName`) |
+| `computer_ui_tree` | Native UI Automation / accessibility tree with `@screen` & `@img` click centers and redacted password fields |
+| `computer_background` | Inspect and operate a window's accessible controls without global mouse or keyboard input |
+| `computer_clipboard` | `get` / `set` system clipboard plain text |
+| `computer_wait` | Wait 50–10000ms or check a named control’s presence, value, toggle state or disappearance |
+
+## Environment variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `COMPUTER_USE_FAILSAFE_CORNER` | `false` | Set `true` to block all mouse/keyboard input whenever the mouse is at top-left `(<=2, <=2)` |
+| `COMPUTER_USE_ALLOWED_APPS` | *(empty = all)* | Optional CSV allowlist of process names or window title substrings (e.g. `notepad,chrome,code`) |
+| `COMPUTER_USE_BLOCKED_APPS` | `1password,bitwarden,keepass,dashlane,lastpass,credentialuibroker` | CSV blocklist of apps the agent may never focus or send input to |
+| `COMPUTER_USE_MAX_WIDTH` | `1280` | Default maximum width of screenshots in pixels |
+| `COMPUTER_USE_MAX_BATCH_STEPS` | `20` | Maximum actions permitted in a single `computer_batch` call (1–50) |
+| `COMPUTER_USE_DRY_RUN` | `false` | Set `true` to validate and log input actions without injecting OS events |
+
+## Platform support
+
+| OS | How desktop operations run | Prerequisites |
+| --- | --- | --- |
+| Windows 10/11 | Rust calls Win32 for status, windows, screenshots and zoom. Input, clipboard, accessibility and window changes use a persistent [PowerShell worker](../native/windows/worker.ps1), started on demand. | None beyond the build tools |
+| macOS | Rust runs the [desktop](../native/macos/desktop.swift) and [accessibility](../native/macos/background.swift) Swift helpers, `screencapture`, `sips` and `osascript`. | Xcode command line tools. Accessibility and Screen Recording access. |
+| Linux X11 | Rust runs `xdotool`, `wmctrl`, `scrot` and `xclip`, with a [Python AT-SPI helper](../native/linux/background.py) for accessibility. | Those tools, `python3-pyatspi`, and ImageMagick for scaled JPEG captures |
+| Linux Wayland | Screenshots use `grim` and the clipboard uses `wl-clipboard`. Input needs `xdotool`. Accessibility is unsupported. | `grim`, `wl-clipboard` |
+
+Requests run one at a time. A native call that times out fails the request. Inspect the result before repeating any action that might have taken effect. The server caps requests at 8 MiB and Windows output images at 32 million pixels. Window capture on Windows uses `PrintWindow`, so covered windows show their own contents. Linux captures the visible screen rectangle.
+
+## Background control
+
+Use `computer_windows` with `action: "list"` to get the exact ID of a visible, non-minimized window. Ask `computer_background` to inspect it. Each control lists the actions the app exposes. Copy the control's `ref` into the next call. These example IDs will differ on your desktop.
+
+```jsonl
+{"windowId":"12345","action":"inspect"}
+{"windowId":"12345","action":"setValue","ref":"kqd1","text":"Meeting notes"}
+{"windowId":"12345","action":"invoke","ref":"kqd2"}
+```
+
+`inspect` returns one line per control: ref, role, name, value and the actions it accepts.
+
+```text
+Window 12345: 2 controls
+kqd1 Edit "Title" = "" [setValue]
+kqd2 Button "Save" [invoke]
+```
+
+An action reports what it changed in the window, so another inspection is often unnecessary. The server waits for the first change and up to about 0.6 seconds for the window to settle, plus the time needed to read it.
+
+```json
+{"windowId":"12345","ref":"kqd2","action":"invoke","dispatched":true,"changes":["- Text \"Not saved\"","+ Text \"Saved\""],"focusChanged":false,"cursorChanged":false}
+```
+
+`changes` holds up to 20 lines and `moreChanges` counts the rest. `changesIncomplete` marks windows too large to compare fully. `newWindows` lists windows that opened meanwhile, such as a dialog, and can include ones from other apps. `changesError` means the window could not be read afterwards, for example because it closed. An empty list means nothing visible changed yet.
+
+`setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire 60 seconds after the last inspection that listed the control. Further inspections, pages and narrower searches keep earlier refs, and a control that is listed again keeps its ref. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
+
+To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. If there are more matches, the last line gives the `offset` for the next page. Use it with the same filters and page size. A search without matches lists the roles the window does have. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. A line starting with `Incomplete scan` means controls may be missing, either because it reached the 2,500-node limit or because web content was still loading. Chromium and Electron apps build their accessibility tree only once something reads the window, so on Windows the first scan can wait up to two seconds for page content. Counts cover only the scanned controls. Controls drawn by another process inside the window are included on Windows, such as WebView2 pages and Store apps, unless that process is on the blocklist.
+
+To wait for a specific or slower result, include a condition in the same request.
+
+```json
+{"windowId":"12345","action":"invoke","ref":"kqd2","verify":{"untilText":"Saved","timeoutMs":3000}}
+```
+
+Use the same conditions inside `verify` or directly on `computer_wait`. The `untilText` selector matches part of an accessible name, ignoring case. Pick a distinctive name. The selector and state checks must match the same visible, enabled control. Password controls are excluded.
+
+| Condition | Example |
+| --- | --- |
+| Exact field value, including spaces and case | `{"untilText":"Input","value":"Meeting notes"}` |
+| Cleared field | `{"untilText":"Input","value":""}` |
+| Checkbox state, also shown in `computer_ui_tree` diffs | `{"untilText":"Option","toggleState":"On"}` |
+| No visible control with this name | `{"untilText":"Saving","absent":true}` |
+
+Values are limited to 160 characters. Truncated values never satisfy an exact check. Toggle states are `On`, `Off` and `Indeterminate`. Use `absent` on its own with `untilText`. Disabled controls still count as present. A partial scan or closed window cannot confirm disappearance.
+
+`dispatched` confirms the native call completed. `verified` reports whether the condition was observed in that window. Choose a condition that becomes true after the action. An existing match also counts. A timeout sets `timedOut: true` and returns `observed`, the current name, role, enabled state, value and toggle state of the closest matching control, or `null` if no visible control has that name. A failed read returns `verificationError`. In either case inspect the current state before repeating an action. Dry runs skip dispatch and verification.
+
+| Platform | Requirements |
+| --- | --- |
+| Windows | UI Automation, with targeted messages and MSAA for common native controls. Elevated apps may refuse actions. |
+| macOS | Swift, Accessibility and Screen Recording access. The window needs a unique title and frame match. |
+| Linux | X11, `wmctrl`, `xdotool`, Python 3 and `python3-pyatspi`. The app must expose AT-SPI controls and a unique title within its process. Wayland sessions are unsupported for this tool. |
+
+The tool checks the target app against your allowlist and blocklist and honors dry-run and the emergency corner. Never enter credentials. Custom canvases, hover, drag and arbitrary keyboard shortcuts are outside this mode. An app can still raise a dialog or activate itself. Chromium and Electron apps come to the front when `setValue` edits a field. `focusChanged` and `cursorChanged` compare observations before and after the action, including your own activity. Neither is reset automatically.
+
+## Waiting, coordinates and diffs
+
+For a transition, try `computer_wait({ untilText: "Save", ms: 3000, screenshotAfter: false })`. The wait uses an explicit `windowId`, then the last window capture, otherwise the foreground window. Only foreground polling aborts on a focus change. A closing screenshot refreshes the full target window so a following zoom stays on that window. Set `screenshotAfter: false` to preserve the exact previous mapping. A native accessibility read can outlast the polling deadline.
+
+Window image coordinates are valid only for the captured window and bounds. If the point is covered, use `computer_background` with an exact ID. Image-based mouse actions and batch steps check the target at dispatch, including both drag endpoints. Explicit `coordSpace: "screen"` uses the physical desktop. Overlapping X11 windows are treated as ambiguous. The desktop can still change after a check.
+
+For repeated observations use `computer_ui_tree({ windowId: "12345", diff: true })`. The first call returns a full tree. Subsequent calls show added and removed lines, with changes represented as a removal and an addition. The session keeps eight complete snapshots keyed by window, filters and coordinate mapping. Truncated results reset the baseline. Accessible names and roles depend on the platform and app. macOS and X11 require the same dependencies as background control.
+
+## Agent instructions and skill
+
+T3 Code exposes the `desktop-control` server through MCP tool discovery. The optional installer also adds instructions and a skill to your agent config files. The skill keeps its existing `computer-use` directory so upgrades update it in place.
+
+```bash
+# Install into Claude (~/.claude), Codex (~/.codex), and Antigravity (~/.gemini)
+desktop-control --install-agent-docs
+
+# Also install into every T3 Code project folder under ~/.t3/projects/*
+desktop-control --install-agent-docs --all-t3-projects
+
+# Also install AGENTS.md, CLAUDE.md, and .agents/skills/computer-use/SKILL.md into one project
+desktop-control --install-agent-docs --targets=all --project-dir=/path/to/repo
+
+# Preview without writing
+desktop-control --install-agent-docs --dry-run
+
+# Remove only the managed instructions and skills, preserving other rules
+desktop-control --uninstall-agent-docs
+```
+
+Managed sections are wrapped in `<!-- computer-use-mcp:start -->` / `<!-- computer-use-mcp:end -->`, so re-running updates in place without duplicating content and uninstalling never deletes your existing rules.
+
+## Troubleshooting
+
+### A thread cannot see the desktop tools
+
+Run `desktop-control --probe`. It requests native status without printing window titles. If this succeeds but an agent lacks tools, check that its provider has `desktop-control` enabled and reconnect the session. A local probe cannot inspect an existing provider session.
+
+### The server cannot find its helper scripts
+
+The executable loads helper scripts from this checkout, so keep the checkout in place. If you move the binary or use a custom Cargo target directory, set `DESKTOP_CONTROL_REPO` to the absolute path of the checkout in the server environment.
+
+### Upgrading from the Node version
+
+Point the entry's command at the Rust executable, clear its arguments and keep its environment variables. Rename an old `computer-use` entry to `desktop-control`. If you installed agent instructions, rerun the installer with the same targets after rebuilding. Reconnect your agent session. The `computer_*` tool names stay the same.
+
+### Tool errors
+
+Tool errors end with a `Recovery` line holding a code and a hint, also available as `structuredContent.error`. Invalid arguments name the allowed range, values or fields. For example, `stale_ref` calls for another inspection, `stale_capture` for a new screenshot and `window_occluded` for background controls. Respect `policy_denied` and never automatically replay an action after a failure.
