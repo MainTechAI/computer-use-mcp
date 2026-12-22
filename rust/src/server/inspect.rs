@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::time::Instant;
 
 // Multiset subtraction preserves duplicate labels and ignores enumeration order.
-fn difference<'a>(lines: &'a [String], other: &[String]) -> Vec<&'a str> {
+pub(super) fn difference<'a>(lines: &'a [String], other: &[String]) -> Vec<&'a str> {
     let mut counts = std::collections::HashMap::new();
     for line in other {
         *counts.entry(line.as_str()).or_insert(0usize) += 1;
@@ -24,7 +24,48 @@ fn difference<'a>(lines: &'a [String], other: &[String]) -> Vec<&'a str> {
         .collect()
 }
 
-fn check_observation(tree: &V, target: &V) -> Result<()> {
+/// Count roles for a hint, the most common first.
+pub(super) fn tally<'a>(roles: impl Iterator<Item = (&'a str, u64)>) -> String {
+    let mut counts = std::collections::BTreeMap::new();
+    for (role, n) in roles {
+        *counts.entry(role).or_insert(0u64) += n;
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let counts: Vec<_> = counts
+        .iter()
+        .map(|(role, n)| format!("{role} {n}"))
+        .collect();
+    counts.join(", ")
+}
+
+/// Role, name and state of an element without its position.
+pub(super) fn describe(el: &V, with_id: bool) -> String {
+    let mut out = el["role"].as_str().unwrap_or("control").to_owned();
+    if el["isPassword"] == true {
+        return out + " (password)";
+    }
+    for (k, sep) in [("name", " "), ("value", " = "), ("automationId", " #")] {
+        if (with_id || k != "automationId") && non_empty(&el[k]).is_some() {
+            out += &format!("{sep}{}", el[k]);
+        }
+    }
+    if let Some(state) = el["toggleState"].as_str() {
+        out += &format!(" (toggle={state})");
+    }
+    for (k, shown, label) in [
+        ("isSelected", true, " (selected)"),
+        ("isEnabled", false, " (disabled)"),
+        ("isOffscreen", true, " (offscreen)"),
+    ] {
+        if el[k] == shown {
+            out += label;
+        }
+    }
+    out
+}
+
+pub(super) fn check_observation(tree: &V, target: &V) -> Result<()> {
     if let Some(window) = tree.get("window") {
         ensure!(
             window["id"] == target["id"] && window["pid"] == target["pid"],
@@ -95,6 +136,7 @@ impl<D: Driver> Session<D> {
         );
         p["windowId"] = target["id"].clone();
         p.as_object_mut().unwrap().remove("diff");
+        self.hosted(&target)?;
         let tree = self.driver.call("getUiTree", &p)?;
         check_observation(&tree, &target)?;
         let compatible = self
@@ -118,30 +160,11 @@ impl<D: Driver> Session<D> {
         for el in els {
             let mut out = String::new();
             let depth = el["depth"].as_u64().unwrap_or_default().min(6);
-            write!(
-                out,
-                "{}{}",
-                "  ".repeat(depth as usize),
-                el["role"].as_str().unwrap_or("control")
-            )?;
+            out.push_str(&"  ".repeat(depth as usize));
+            out.push_str(&describe(el, true));
             if el["isPassword"] == true {
-                out.push_str(" (password)");
                 lines.push(out);
                 continue;
-            }
-            for (k, sep) in [("name", " "), ("value", " = "), ("automationId", " #")] {
-                if el[k].as_str().is_some_and(|s| !s.is_empty()) {
-                    write!(out, "{sep}{}", el[k])?;
-                }
-            }
-            if let Some(state) = el["toggleState"].as_str() {
-                write!(out, " (toggle={state})")?;
-            }
-            if el["isEnabled"] == false {
-                out.push_str(" (disabled)")
-            }
-            if el["isOffscreen"] == true {
-                out.push_str(" (offscreen)")
             }
             let pt = &el["center"];
             write!(out, " @screen:{},{}", pt["x"], pt["y"])?;
@@ -199,6 +222,20 @@ impl<D: Driver> Session<D> {
                 )?;
             }
             out.push_str(&lines.join("\n"));
+            let depth = p["maxDepth"].as_u64().unwrap_or(6);
+            if els.is_empty() && (p.get("query").is_some() || p.get("roles").is_some()) {
+                write!(
+                    out,
+                    "Nothing matched down to maxDepth {depth}. Available roles: {}",
+                    self.roles_in(&p)?
+                )?;
+            }
+            if depth < 15 && els.iter().any(|el| el["depth"].as_u64() >= Some(depth)) {
+                write!(
+                    out,
+                    "\nStopped at maxDepth {depth}. Raise it (up to 15) to read deeper, for example into web pages."
+                )?;
+            }
         }
         if complete {
             self.trees.push_back((key, lines));
@@ -209,7 +246,21 @@ impl<D: Driver> Session<D> {
         Ok(message(out))
     }
 
-    fn refresh_target(&mut self, w: &V) -> Result<V> {
+    // Only reached when a filter matched nothing, so another read is worth it.
+    fn roles_in(&mut self, p: &V) -> Result<String> {
+        let mut p = p.clone();
+        for k in ["query", "roles"] {
+            p.as_object_mut().unwrap().remove(k);
+        }
+        p["maxElements"] = 500.into();
+        let tree = self.driver.call("getUiTree", &p)?;
+        let els = tree["elements"].as_array().into_iter().flatten();
+        Ok(tally(
+            els.map(|el| (el["role"].as_str().unwrap_or("control"), 1)),
+        ))
+    }
+
+    pub(super) fn refresh_target(&mut self, w: &V) -> Result<V> {
         let current = self.find(&json!({"windowId":w["id"]}))?;
         ensure!(
             same_window(w, &current),
@@ -247,6 +298,7 @@ impl<D: Driver> Session<D> {
             Some(w) => w.clone(),
             None => self.active_target()?,
         };
+        self.hosted(&w)?;
         let p = json!({
             "windowId":w["id"], "query":query, "maxElements":100,
             "maxDepth":15, "requireComplete":absent

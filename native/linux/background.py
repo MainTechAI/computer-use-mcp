@@ -3,7 +3,7 @@ import json
 import os
 import subprocess
 import sys
-from collections import deque
+from collections import Counter, deque
 
 try:
     import pyatspi as at
@@ -49,6 +49,7 @@ def run(req):
     roles = {role.strip().lower() for role in req.get("roles", []) if role.strip()}
     offset, limit = req.get("offset", 0), req.get("maxControls", 250)
     total = matched = 0
+    available = Counter()
     while queue:
         el, path = queue.popleft()
         visited += 1
@@ -131,6 +132,7 @@ def run(req):
                 field = el.queryText()
                 item["value"] = field.getText(0, min(160, field.characterCount))
             total += 1
+            available[role] += 1
             if roles and role.lower() not in roles:
                 continue
             if query and not any(query in s.lower() for s in (name, role, item.get("value", ""))):
@@ -148,7 +150,7 @@ def run(req):
     if action != "inspect":
         sys.exit("Stale or unavailable AT-SPI control. Inspect again.")
     return {"controls": controls, "truncated": truncated,
-            "totalControls": total, "matchedControls": matched}
+            "totalControls": total, "matchedControls": matched, "availableRoles": available}
 
 
 try:

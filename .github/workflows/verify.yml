@@ -15,46 +15,31 @@ concurrency:
 jobs:
   verify:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [22, 24]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npm run test:package
-      - if: matrix.node == 22
-        name: Verify the Rust server and the shared MCP contract
+      - name: Lint, build and test the server
         working-directory: rust
         shell: bash
         run: |
-          node scripts/schema.mjs --check
           cargo fmt --check
           cargo clippy --locked --release --all-targets -- -D warnings
           cargo test --locked --release
-          cargo build --locked --release
-          node scripts/smoke.mjs
-      - if: matrix.os == 'macos-latest' && matrix.node == 22
-        run: swiftc -typecheck native/macos/background.swift
-      - if: matrix.os == 'ubuntu-latest' && matrix.node == 22
-        run: python3 -m py_compile native/linux/background.py
-      - if: github.event_name == 'workflow_dispatch' && matrix.os == 'ubuntu-latest' && matrix.node == 22
-        name: Exercise background controls in an isolated X11 desktop
+      - if: runner.os == 'macOS'
+        name: Type-check the Swift helpers
+        run: |
+          swiftc -typecheck native/macos/background.swift
+          swiftc -typecheck native/macos/desktop.swift
+      - if: runner.os == 'Linux'
+        name: Exercise desktop reads and background controls in an isolated X11 desktop
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-pyatspi gir1.2-gtk-3.0 at-spi2-core openbox xdotool wmctrl xvfb xauth scrot
-          xvfb-run -a bash -ec 'openbox & node rust/scripts/smoke.mjs --desktop'
-          PATH="/usr/bin:$PATH" dbus-run-session -- xvfb-run -a bash -ec 'openbox & python3 test/background-linux.py'
-      - if: matrix.os == 'ubuntu-latest' && matrix.node == 24
-        run: npm audit --audit-level=high
+          sudo apt-get install -y --no-install-recommends python3-pyatspi gir1.2-gtk-3.0 at-spi2-core openbox xdotool wmctrl xvfb xauth x11-xserver-utils scrot
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -ec 'openbox & sleep 1; cargo test --manifest-path rust/Cargo.toml --locked --release --test stdio -- --ignored'
+          PATH="/usr/bin:$PATH" dbus-run-session -- xvfb-run -a bash -ec 'openbox & python3 rust/tests/fixtures/background-linux.py'

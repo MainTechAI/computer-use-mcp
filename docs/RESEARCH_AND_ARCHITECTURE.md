@@ -29,9 +29,9 @@
    - Without `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)`, Windows laptops at 125%/150%/175% display scaling suffer severe click offsets because GDI capture, window rects, and `SendInput` disagree on logical vs. physical pixels.
 3. **Strict Content Ordering (`text` → `image`)**:
    - Return structured metadata text (capture dimensions, scale, cursor position, active window) *before* the base64 image block in MCP tool responses.
-4. **Zero Native C++ Compilation Dependencies**:
+4. **No Node Native Addons**:
    - Libraries like `robotjs` or `nut-js` frequently break on Windows/Node 22 due to `node-gyp` / MSVC / ABI mismatches.
-   - A persistent **PowerShell/.NET C# in-memory worker** (`Add-Type` once at startup, then NDJSON-over-stdio) compiles in ~500ms once and executes native Win32 `SendInput`, GDI+ `CopyFromScreen`, DWM bounds, Clipboard, and `UIAutomationClient` calls in **5–30ms** with zero external dependencies on every Windows 10/11 PC.
+   - A persistent **PowerShell/.NET C# in-memory worker** (`Add-Type` once at startup, then NDJSON-over-stdio) compiles in ~500ms once and executes native Win32 `SendInput`, Clipboard, and `UIAutomationClient` calls in **5–30ms** with zero external dependencies on every Windows 10/11 PC.
 5. **Defense-in-Depth Safety**:
    - Redact `IsPassword` fields in accessibility snapshots.
    - Block password manager windows by default (`1password`, `bitwarden`, `keepass`, `dashlane`, `lastpass`, `credentialuibroker`).
@@ -44,11 +44,11 @@
 ```mermaid
 flowchart LR
     T3["T3 Code (Claude / Codex / Antigravity / OpenCode / Kiro)"]
-    MCP["computer-use-mcp-t3-code (Node.js MCP stdio server)"]
+    MCP["desktop-control (Rust MCP stdio server)"]
     MAP["Coordinate Mapper + Key Parser + Safety Policy"]
-    WIN["Windows Driver (Persistent NDJSON Win32 + GDI+ + UIA Worker)"]
-    MAC["macOS Driver (CoreGraphics + screencapture + sips + osascript)"]
-    LIN["Linux Driver (xdotool / scrot / grim / wmctrl / xclip)"]
+    WIN["Windows Driver (Win32 in Rust + persistent NDJSON input and UIA worker)"]
+    MAC["macOS Driver (Swift CoreGraphics and AX helpers + screencapture + sips + osascript)"]
+    LIN["Linux Driver (xdotool / scrot / grim / wmctrl / xclip / AT-SPI helper)"]
 
     T3 <-->|"MCP stdio (JSON-RPC)"| MCP
     MCP --> MAP

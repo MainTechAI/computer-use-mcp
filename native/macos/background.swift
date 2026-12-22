@@ -72,6 +72,7 @@ let roles = Set((request["roles"] as? [String] ?? []).map(normalized).filter { !
 let offset = request["offset"] as? Int ?? 0
 let limit = request["maxControls"] as? Int ?? 250
 var total = 0, matched = 0
+var available = [String: Int]()
 while next < queue.count {
     let (el, path) = queue[next]
     next += 1
@@ -142,6 +143,7 @@ while next < queue.count {
         if let value = attribute(el, "AXValue") as? String { item["value"] = String(value.prefix(160)) }
         else if let value = attribute(el, "AXValue") as? NSNumber { item["value"] = value.stringValue }
         total += 1
+        available[role, default: 0] += 1
         if !roles.isEmpty && !roles.contains(role.lowercased()) { continue }
         let fields = [role, name, item["value"] as? String ?? ""]
         if !query.isEmpty && !fields.contains(where: { $0.lowercased().contains(query) }) { continue }
@@ -160,4 +162,5 @@ while next < queue.count {
 }
 if action == "tree" { emit(["window": window, "elements": controls, "truncated": truncated || (request["requireComplete"] as? Bool == true && incompleteRead)]) }
 guard action == "inspect" else { fail("Stale or unavailable AX control. Inspect again.") }
-emit(["controls": controls, "truncated": truncated, "totalControls": total, "matchedControls": matched])
+emit(["controls": controls, "truncated": truncated, "totalControls": total, "matchedControls": matched,
+      "availableRoles": available])

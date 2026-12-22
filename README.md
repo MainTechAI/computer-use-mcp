@@ -4,11 +4,9 @@
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/maintechai)
 
-A **local native Computer Use MCP server** for [T3 Code](https://github.com/pingdotgg/t3code) giving every coding agent in T3 Code (**Claude, Codex, Antigravity, OpenCode, Grok Build, Kiro**) full DPI-aware desktop control — **mouse movement, clicks, drags, scrolling, Unicode keyboard input, shortcut chords, screenshots with cursor crosshair, high-res region zoom, window management, clipboard, and native UI Automation accessibility inspection** — with **zero C++ native build tools (`node-gyp`) required**.
+A **local native Computer Use MCP server** for [T3 Code](https://github.com/pingdotgg/t3code) giving every coding agent in T3 Code (**Claude, Codex, Antigravity, OpenCode, Grok Build, Kiro**) full DPI-aware desktop control — **mouse movement, clicks, drags, scrolling, Unicode keyboard input, shortcut chords, screenshots with cursor crosshair, high-res region zoom, window management, clipboard, and native UI Automation accessibility inspection**. The server is written in Rust and needs no Node runtime.
 
 Works out of the box on **Windows 10/11**, **macOS**, and **Linux** (X11/Wayland).
-
-An optional [Rust server](rust/README.md) exposes the same 11 tools and implements Windows screenshots, zoom, status, and window queries directly in Rust. The npm package continues to run the TypeScript server.
 
 ---
 
@@ -26,7 +24,7 @@ See [docs/RESEARCH_AND_ARCHITECTURE.md](docs/RESEARCH_AND_ARCHITECTURE.md) and [
 
 - **Background control** lets an agent operate accessible controls in a specific window while you keep using the desktop. It never moves the pointer, requests focus, or falls back to global input. [See the example and platform requirements](#background-control).
 
-- **Zero `node-gyp` / MSVC Hassle**: Uses a persistent Per-Monitor DPI v2 aware Win32 + GDI+ + UI Automation worker on Windows (~5–30ms per input action, ~140ms per 1280×720 JPEG capture), native Swift/CoreGraphics + `screencapture`/`sips` on macOS, and `xdotool`/`scrot`/`grim`/`wmctrl` on Linux.
+- **Native on each platform**: See [how desktop operations run](#platform-support) on Windows, macOS and Linux.
 - **Automatic DPI & Coordinate Mapping**: Captures screenshots downscaled for vision models (default `1280px` wide JPEG q85) and automatically maps `(x, y)` coordinates from the last screenshot (including multi-monitor negative offsets and zoomed crops) back into exact physical screen pixels.
 - **Cursor Crosshair Overlay**: Draws a high-contrast crosshair on screenshots (`showCursor: true`) so agents always see exact cursor position.
 - **1:1 High-Res Zoom (`computer_zoom`)**: Crops any `[x1, y1, x2, y2]` box at full native PNG resolution for reading tiny UI text/buttons.
@@ -41,21 +39,24 @@ See [docs/RESEARCH_AND_ARCHITECTURE.md](docs/RESEARCH_AND_ARCHITECTURE.md) and [
 
 ## Quick Start
 
+You need a recent stable [Rust toolchain](https://rustup.rs) with the native linker for your OS, plus the [platform prerequisites](#platform-support).
+
 ```bash
 git clone https://github.com/MainTechAI/computer-use-mcp-t3-code.git
 cd computer-use-mcp-t3-code
-npm install
-npm run build
+cargo build --manifest-path rust/Cargo.toml --release --locked
 
-# Run self-test diagnostics (displays, DPI awareness, active window, live screenshot timing)
-npm run doctor
+# Check displays, a small capture and the native worker
+rust/target/release/desktop-control --check
 
-# Print ready-to-paste T3 Code settings.json snippet
-node dist/index.js --print-t3-config
+# Print a ready-to-paste T3 Code settings.json snippet
+rust/target/release/desktop-control --print-t3-config
 
 # Install desktop-control instructions & SKILL.md across Claude Code, Codex, and Antigravity
-npm run install-agent-docs
+rust/target/release/desktop-control --install-agent-docs
 ```
+
+On Windows the executable is `rust\target\release\desktop-control.exe`. It loads helper scripts from this checkout, so keep the checkout in place. If you move the binary or use a custom Cargo target directory, set `DESKTOP_CONTROL_REPO` to the absolute path of the checkout in the server environment.
 
 ---
 
@@ -65,19 +66,19 @@ T3 Code exposes the `desktop-control` server through MCP tool discovery. The opt
 
 ```bash
 # Install into Claude (~/.claude), Codex (~/.codex), and Antigravity (~/.gemini)
-npm run install-agent-docs
+desktop-control --install-agent-docs
 
 # Also install into every T3 Code project folder under ~/.t3/projects/*
-node dist/index.js --install-agent-docs --all-t3-projects
+desktop-control --install-agent-docs --all-t3-projects
 
 # Also install AGENTS.md, CLAUDE.md, and .agents/skills/computer-use/SKILL.md into one project
-node dist/index.js --install-agent-docs --targets=all --project-dir=/path/to/repo
+desktop-control --install-agent-docs --targets=all --project-dir=/path/to/repo
 
 # Preview without writing
-node dist/index.js --install-agent-docs --dry-run
+desktop-control --install-agent-docs --dry-run
 
 # Remove only the managed instructions and skills, preserving other rules
-npm run uninstall-agent-docs
+desktop-control --uninstall-agent-docs
 ```
 
 Managed sections are wrapped in `<!-- computer-use-mcp:start -->` / `<!-- computer-use-mcp:end -->`, so re-running updates in place without duplicating content and uninstalling never deletes your existing rules.
@@ -88,14 +89,14 @@ Managed sections are wrapped in `<!-- computer-use-mcp:start -->` / `<!-- comput
 
 Register this server as **`desktop-control`**. Claude Code can disable a custom server registered as `computer-use`.
 
-**Upgrading an existing installation?** Rename the old entry in **Settings → Tools** to `desktop-control`. Keep its command, arguments and environment variables. If you installed agent instructions, rerun the installer with the same targets after rebuilding. Reconnect your agent session. The `computer_*` tool names stay the same.
+**Upgrading from the Node version?** Point the entry's command at the Rust executable, clear its arguments and keep its environment variables. Rename an old `computer-use` entry to `desktop-control`. If you installed agent instructions, rerun the installer with the same targets after rebuilding. Reconnect your agent session. The `computer_*` tool names stay the same.
 
 ### Option 1: Via T3 Code Settings UI (Recommended)
 1. Open **T3 Code → Settings → Tools → Add MCP Server**.
 2. Set:
    - **Name**: `desktop-control`
-   - **Command**: `node` (or full path to your `node` binary)
-   - **Args**: `["C:/path/to/computer-use-mcp-t3-code/dist/index.js"]`
+   - **Command**: the full path to `rust/target/release/desktop-control` (`desktop-control.exe` on Windows)
+   - **Args**: none
    - **Env** (optional):
      - `COMPUTER_USE_FAILSAFE_CORNER=true`
      - `COMPUTER_USE_MAX_WIDTH=1280`
@@ -103,17 +104,17 @@ Register this server as **`desktop-control`**. Claude Code can disable a custom 
 
 ### Option 2: Ask Your T3 Code Agent to Install It
 In any T3 Code thread, ask:
-> *"Use `t3_mcp_server_update` to register my local MCP server as `desktop-control` with command `node` and argument `<abs-path>/dist/index.js`."*
+> *"Use `t3_mcp_server_update` to register my local MCP server as `desktop-control` with command `<abs-path>/rust/target/release/desktop-control` and no arguments."*
 
 ### Option 3: Edit `~/.t3/userdata/settings.json` Directly
-Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print the exact paths for your machine):
+Add under `mcpServers` (or run `desktop-control --print-t3-config` to print the exact path for your machine):
 
 ```json
 {
   "mcpServers": {
     "desktop-control": {
-      "command": "node",
-      "args": ["C:/Users/<you>/.t3/projects/computer-use-mcp-t3-code/dist/index.js"],
+      "command": "C:/Users/<you>/.t3/projects/computer-use-mcp-t3-code/rust/target/release/desktop-control.exe",
+      "args": [],
       "env": {
         "COMPUTER_USE_FAILSAFE_CORNER": "true",
         "COMPUTER_USE_MAX_WIDTH": "1280"
@@ -127,25 +128,51 @@ Add under `mcpServers` (or run `node dist/index.js --print-t3-config` to print t
 
 ---
 
+## Platform support
+
+| OS | How desktop operations run | Prerequisites |
+| --- | --- | --- |
+| Windows 10/11 | Rust calls Win32 for status, windows, screenshots and zoom. Input, clipboard, accessibility and window changes use a persistent [PowerShell worker](native/windows/worker.ps1), started on demand. | None beyond the build tools |
+| macOS | Rust runs the [desktop](native/macos/desktop.swift) and [accessibility](native/macos/background.swift) Swift helpers, `screencapture`, `sips` and `osascript`. | Xcode command line tools. Accessibility and Screen Recording access. |
+| Linux X11 | Rust runs `xdotool`, `wmctrl`, `scrot` and `xclip`, with a [Python AT-SPI helper](native/linux/background.py) for accessibility. | Those tools, `python3-pyatspi`, and ImageMagick for scaled JPEG captures |
+| Linux Wayland | Screenshots use `grim` and the clipboard uses `wl-clipboard`. Input needs `xdotool`. Accessibility is unsupported. | `grim`, `wl-clipboard` |
+
+Requests run one at a time. A native call that times out fails the request. Inspect the result before repeating any action that might have taken effect. The server caps requests at 8 MiB and Windows output images at 32 million pixels. Window capture on Windows uses `PrintWindow`, so covered windows show their own contents. Linux captures the visible screen rectangle.
+
 ## Background control
 
 Use `computer_windows` with `action: "list"` to get the exact ID of a visible, non-minimized window. Ask `computer_background` to inspect it. Each control lists the actions the app exposes. Copy the control's `ref` into the next call. These example IDs will differ on your desktop.
 
 ```jsonl
 {"windowId":"12345","action":"inspect"}
-{"windowId":"12345","action":"setValue","ref":"83ac102f-1","text":"Meeting notes"}
-{"windowId":"12345","action":"invoke","ref":"83ac102f-2"}
-{"windowId":"12345","action":"inspect"}
+{"windowId":"12345","action":"setValue","ref":"kqd1","text":"Meeting notes"}
+{"windowId":"12345","action":"invoke","ref":"kqd2"}
 ```
 
-`setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire after 60 seconds or the next inspection of that window, including a new page. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
+`inspect` returns one line per control: ref, role, name, value and the actions it accepts.
 
-To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. Pass `nextOffset` back as `offset` with the same filters and page size. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. `scanTruncated: true` means the scan is incomplete, either because it reached the 2,500-node limit or because web content was still loading. Chromium and Electron apps build their accessibility tree only once something reads the window, so on Windows the first scan can wait up to two seconds for page content. Counts cover only the scanned controls.
+```text
+Window 12345: 2 controls
+kqd1 Edit "Title" = "" [setValue]
+kqd2 Button "Save" [invoke]
+```
 
-To verify an action, include a condition in the same request.
+An action reports what it changed in the window, so another inspection is often unnecessary. The server waits for the first change and up to about 0.6 seconds for the window to settle, plus the time needed to read it.
 
 ```json
-{"windowId":"12345","action":"invoke","ref":"83ac102f-2","verify":{"untilText":"Saved","timeoutMs":3000}}
+{"windowId":"12345","ref":"kqd2","action":"invoke","dispatched":true,"changes":["- Text \"Not saved\"","+ Text \"Saved\""],"focusChanged":false,"cursorChanged":false}
+```
+
+`changes` holds up to 20 lines and `moreChanges` counts the rest. `changesIncomplete` marks windows too large to compare fully. `newWindows` lists windows that opened meanwhile, such as a dialog, and can include ones from other apps. `changesError` means the window could not be read afterwards, for example because it closed. An empty list means nothing visible changed yet.
+
+`setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire 60 seconds after the last inspection that listed the control. Further inspections, pages and narrower searches keep earlier refs, and a control that is listed again keeps its ref. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
+
+To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. If there are more matches, the last line gives the `offset` for the next page. Use it with the same filters and page size. A search without matches lists the roles the window does have. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. A line starting with `Incomplete scan` means controls may be missing, either because it reached the 2,500-node limit or because web content was still loading. Chromium and Electron apps build their accessibility tree only once something reads the window, so on Windows the first scan can wait up to two seconds for page content. Counts cover only the scanned controls. Controls drawn by another process inside the window are included on Windows, such as WebView2 pages and Store apps, unless that process is on the blocklist.
+
+To wait for a specific or slower result, include a condition in the same request.
+
+```json
+{"windowId":"12345","action":"invoke","ref":"kqd2","verify":{"untilText":"Saved","timeoutMs":3000}}
 ```
 
 Use the same conditions inside `verify` or directly on `computer_wait`. The `untilText` selector matches part of an accessible name, ignoring case. Pick a distinctive name. The selector and state checks must match the same visible, enabled control. Password controls are excluded.
@@ -202,14 +229,20 @@ The tool checks the target app against your allowlist and blocklist and honors d
 
 ## Development & Testing
 
+Run these from the `rust` folder. There is nothing else to install on Windows.
+
 ```bash
-npm run typecheck   # TypeScript strict type check
-npm test            # Vitest unit + in-memory MCP protocol integration suite
-npm run build       # Compile TypeScript -> dist/
-node test/background-windows.mjs  # Optional live Windows fixture. Leave the mouse idle during the test.
-node dist/index.js --probe  # Check a new stdio session without capturing the desktop
-npm run doctor      # Live native OS driver & screenshot self-test
+cargo fmt --check
+cargo clippy --locked --release --all-targets -- -D warnings
+cargo test --locked --release
+
+# Real desktop reads, a zoom and the worker check. No input is sent.
+cargo test --release --test stdio -- --ignored
+# Live Windows fixture windows. Leave the mouse idle during the test.
+cargo test --release --test background -- --ignored --nocapture
 ```
+
+The unit tests use a simulated desktop. [tools.json](rust/tools.json) is the MCP tool contract that the server publishes and validates against, and [keys.json](rust/keys.json) holds the key aliases. Edit them directly. The agent docs commands install this repository's own [AGENTS.md](AGENTS.md) block and [SKILL.md](.agents/skills/computer-use/SKILL.md).
 
 ---
 
@@ -220,7 +253,7 @@ npm run doctor      # Live native OS driver & screenshot self-test
 
 ### When a thread cannot see desktop tools
 
-Run `node dist/index.js --probe` from the built project. It starts a fresh client, negotiates stdio, lists tools and requests native status without printing window titles. If this succeeds but an agent lacks tools, check that its provider has `desktop-control` enabled and reconnect the session. A local probe cannot inspect an existing provider session.
+Run `desktop-control --probe`. It requests native status without printing window titles. If this succeeds but an agent lacks tools, check that its provider has `desktop-control` enabled and reconnect the session. A local probe cannot inspect an existing provider session.
 
 For a transition, try `computer_wait({ untilText: "Save", ms: 3000, screenshotAfter: false })`. The wait uses an explicit `windowId`, then the last window capture, otherwise the foreground window. Only foreground polling aborts on a focus change. A closing screenshot refreshes the full target window so a following zoom stays on that window. Set `screenshotAfter: false` to preserve the exact previous mapping. A native accessibility read can outlast the polling deadline.
 
@@ -228,4 +261,4 @@ Window image coordinates are valid only for the captured window and bounds. If t
 
 For repeated observations use `computer_ui_tree({ windowId: "12345", diff: true })`. The first call returns a full tree. Subsequent calls show added and removed lines, with changes represented as a removal and an addition. The session keeps eight complete snapshots keyed by window, filters and coordinate mapping. Truncated results reset the baseline. Accessible names and roles depend on the platform and app. macOS and X11 require the same dependencies as background control.
 
-On tool errors, read `structuredContent.error.code` and `hint` alongside the text. For example, `stale_ref` calls for another inspection, `stale_capture` for a new screenshot and `window_occluded` for background controls. Respect `policy_denied` and never automatically replay an action after a failure.
+Tool errors end with a `Recovery` line holding a code and a hint, also available as `structuredContent.error`. Invalid arguments name the allowed range, values or fields. For example, `stale_ref` calls for another inspection, `stale_capture` for a new screenshot and `window_occluded` for background controls. Respect `policy_denied` and never automatically replay an action after a failure.

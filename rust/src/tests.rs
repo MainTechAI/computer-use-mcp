@@ -13,9 +13,14 @@ struct Fixture {
     controls: Option<V>,
     tree: Option<V>,
     hit: Option<String>,
+    hosted: Vec<V>,
+    after: Option<V>,
     reads: Vec<(String, V)>,
     sent: Vec<(String, V)>,
 }
+#[path = "../tests/common/inspect.rs"]
+mod listing;
+
 type Fake = Rc<RefCell<Fixture>>;
 
 impl Driver for Fake {
@@ -23,6 +28,7 @@ impl Driver for Fake {
         let mut f = self.borrow_mut();
         f.reads.push((method.into(), p.clone()));
         let data = match method {
+            "hostedProcesses" => json!({"processes":f.hosted}),
             "windowAtPoint" => json!({"id":f.hit}),
             "getStatus" => json!({"virtualBounds":{"x":-1600,"y":0,"width":3520,"height":1080}}),
             "getCursorPosition" => f.cursor.clone(),
@@ -54,6 +60,11 @@ impl Driver for Fake {
             "getClipboard" => json!({"text":"test"}),
             _ => {
                 f.sent.push((method.into(), p.clone()));
+                if method == "background"
+                    && let Some(tree) = f.after.take()
+                {
+                    f.tree = Some(tree);
+                }
                 if method == "typeText" {
                     f.window["title"] = "KeePass".into();
                 }
@@ -72,6 +83,8 @@ fn setup(policy: Policy) -> (Protocol<Fake>, Fake) {
         controls: None,
         tree: None,
         hit: None,
+        hosted: vec![],
+        after: None,
         reads: vec![],
         sent: vec![],
     }));
@@ -84,6 +97,12 @@ fn data(p: &mut Protocol<Fake>, name: &str, a: V) -> V {
     let result = call(p, name, a);
     assert_ne!(result["isError"], true, "{result}");
     serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+fn inspect(p: &mut Protocol<Fake>, mut a: V) -> V {
+    a["action"] = "inspect".into();
+    let result = call(p, "background", a);
+    assert_ne!(result["isError"], true, "{result}");
+    listing::parse(result["content"][0]["text"].as_str().unwrap())
 }
 fn denied(p: &mut Protocol<Fake>, name: &str, a: V) {
     assert_eq!(call(p, name, a)["isError"], true);
@@ -158,11 +177,7 @@ fn dry_run_covers_all_mutations() {
         assert_eq!(r["dryRun"], true);
         assert!(!r.to_string().contains("private"));
     }
-    let inspected = data(
-        &mut p,
-        "background",
-        json!({"action":"inspect","windowId":"5"}),
-    );
+    let inspected = inspect(&mut p, json!({"windowId":"5"}));
     let r = data(
         &mut p,
         "background",
@@ -224,21 +239,33 @@ fn aliases_and_scroll() {
     assert_eq!(f.sent[2].1["deltaY"], -240);
 }
 #[test]
-fn stale_capabilities_and_private_keys() {
+fn refs_survive_narrower_inspections_and_keep_native_keys_private() {
     let (mut p, f) = setup(Policy::default());
-    let inspect = json!({"action":"inspect","windowId":"5"});
-    let first = data(&mut p, "background", inspect.clone());
+    let first = inspect(&mut p, json!({"windowId":"5"}));
     assert!(!first.to_string().contains("native-secret"));
-    let mut op = json!({"action":"invoke","ref":first["controls"][0]["ref"],"windowId":"5"});
-    let second = data(&mut p, "background", inspect);
-    denied(&mut p, "background", op.clone());
-    op["ref"] = second["controls"][0]["ref"].clone();
-    op["action"] = "toggle".into();
-    denied(&mut p, "background", op.clone());
+    let id = first["controls"][0]["ref"].clone();
+    assert!(id.as_str().unwrap().len() < 6);
+    f.borrow_mut().controls = Some(
+        json!({"controls":[{"key":"other","role":"Edit","name":"Name","actions":["setValue"]}]}),
+    );
+    let second = inspect(&mut p, json!({"windowId":"5","roles":["Edit"]}));
+    assert_ne!(second["controls"][0]["ref"], id);
+    let mut op = json!({"action":"toggle","ref":id,"windowId":"5"});
+    let unsupported = call(&mut p, "background", op.clone());
+    assert_eq!(
+        unsupported["structuredContent"]["error"]["code"],
+        "unsupported_action"
+    );
     op["action"] = "invoke".into();
     let result = data(&mut p, "background", op.clone());
     assert_eq!(result["dispatched"], true);
     assert_eq!(result["focusChanged"], false);
+    // The same control keeps its ref when it is listed again.
+    f.borrow_mut().controls = None;
+    assert_eq!(
+        inspect(&mut p, json!({"windowId":"5"}))["controls"][0]["ref"],
+        id
+    );
     f.borrow_mut().window["pid"] = 22.into();
     denied(&mut p, "background", op);
     let f = f.borrow();
@@ -371,11 +398,7 @@ fn background_errors_are_actionable() {
             .contains("action=\"inspect\"")
     );
 
-    let inspected = data(
-        &mut p,
-        "background",
-        json!({"action":"inspect","windowId":"5"}),
-    );
+    let inspected = inspect(&mut p, json!({"windowId":"5"}));
     let good_ref = inspected["controls"][0]["ref"].clone();
 
     let unknown = call(
@@ -455,33 +478,31 @@ fn background_inspect_filters_and_caps() {
         {"key":"k4","role":"ListItem","name":"notes.pdf","actions":["invoke","select"]}
     ]}));
 
-    let edits = data(
-        &mut p,
-        "background",
-        json!({"action":"inspect","windowId":"5","roles":["edit"]}),
-    );
+    let edits = inspect(&mut p, json!({"windowId":"5","roles":["edit"]}));
     assert_eq!(edits["controls"].as_array().unwrap().len(), 2);
-    assert_eq!(edits["totalControls"], 4);
-    assert_eq!(edits["truncated"], false);
+    assert_eq!(edits["head"], "Window 5: 2 matching controls (4 in total)");
 
-    let by_query = data(
-        &mut p,
-        "background",
-        json!({"action":"inspect","windowId":"5","query":"docs"}),
-    );
+    let by_query = inspect(&mut p, json!({"windowId":"5","query":"docs"}));
     assert_eq!(by_query["controls"].as_array().unwrap().len(), 1);
     assert_eq!(by_query["controls"][0]["name"], "Address Bar");
-    assert_eq!(by_query["totalControls"], 4);
+    assert_eq!(by_query["controls"][0]["value"], "C:\\docs");
 
-    let capped = data(
+    let capped = inspect(
         &mut p,
-        "background",
-        json!({"action":"inspect","windowId":"5","roles":["Edit"],"maxControls":1}),
+        json!({"windowId":"5","roles":["Edit"],"maxControls":1}),
     );
     assert_eq!(capped["controls"].as_array().unwrap().len(), 1);
-    assert_eq!(capped["totalControls"], 4);
-    assert_eq!(capped["matchedControls"], 2);
-    assert_eq!(capped["truncated"], true);
+    assert_eq!(
+        capped["head"],
+        "Window 5: controls 1-1 of 2 matching (4 in total)"
+    );
+    assert_eq!(capped["notes"], json!(["More: repeat with offset=1"]));
+
+    let none = inspect(&mut p, json!({"windowId":"5","roles":["textbox"]}));
+    assert_eq!(
+        none["notes"],
+        json!(["Available roles: Edit 2, Button 1, ListItem 1"])
+    );
 
     denied(
         &mut p,
@@ -579,13 +600,8 @@ fn guard_occluded_and_moved_window_before_any_mouse_dispatch() {
 fn verified_actions_keep_other_window_refs_and_never_redispatch() {
     let (mut p, f) = setup(Policy::default());
     other_window(&f);
-    let inspect = json!({"windowId":"9","action":"inspect"});
-    let first = data(&mut p, "background", inspect.clone());
-    data(
-        &mut p,
-        "background",
-        json!({"windowId":"5","action":"inspect"}),
-    );
+    let first = inspect(&mut p, json!({"windowId":"9"}));
+    inspect(&mut p, json!({"windowId":"5"}));
     let mut op = json!({"windowId":"9","action":"invoke","ref":first["controls"][0]["ref"],"verify":{"untilText":"Apply","timeoutMs":50}});
     let ok = data(&mut p, "background", op.clone());
     assert_eq!(ok["verified"], true);
@@ -724,15 +740,18 @@ fn paged_native_results_do_not_apply_offset_twice() {
     f.borrow_mut().controls = Some(
         json!({"controls":[{"role":"Edit","key":"secret","name":"Last","actions":["setValue"]}],"totalControls":450,"matchedControls":251,"truncated":true}),
     );
-    let page = data(
+    let page = inspect(
         &mut p,
-        "background",
-        json!({"windowId":"5","action":"inspect","offset":250,"maxControls":5,"roles":["Edit"]}),
+        json!({"windowId":"5","offset":250,"maxControls":5,"roles":["Edit"]}),
     );
     assert_eq!(page["controls"][0]["name"], "Last");
-    assert_eq!(page["totalControls"], 450);
-    assert_eq!(page["scanTruncated"], true);
-    assert!(page["nextOffset"].is_null());
+    assert_eq!(
+        page["head"],
+        "Window 5: controls 251-251 of 251 matching (450 in total)"
+    );
+    let notes = page["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].as_str().unwrap().starts_with("Incomplete scan"));
     assert!(!page.to_string().contains("secret"));
     let f = f.borrow();
     let native = &f.reads.last().unwrap().1;
@@ -778,4 +797,142 @@ fn tree_diffs_are_scoped_redacted_and_handle_truncation() {
     assert!(tree(&mut p, args.clone()).contains("Full snapshot"));
     f.borrow_mut().tree = None;
     assert!(tree(&mut p, args).contains("Full snapshot"));
+}
+
+#[test]
+fn actions_report_what_changed() {
+    let (mut p, f) = setup(Policy::default());
+    let button = |name: &str| {
+        json!({"window":{"id":"5","pid":14},"truncated":false,"elements":[
+            {"role":"Button","name":name,"isEnabled":true},
+            {"role":"Edit","name":"Pin","isPassword":true,"value":"hunter2","isEnabled":true}
+        ]})
+    };
+    f.borrow_mut().tree = Some(button("Apply"));
+    let id = inspect(&mut p, json!({"windowId":"5"}))["controls"][0]["ref"].clone();
+    let op = json!({"windowId":"5","action":"invoke","ref":id});
+    f.borrow_mut().after = Some(button("Passed"));
+    let changed = data(&mut p, "background", op.clone());
+    assert_eq!(
+        changed["changes"],
+        json!(["- Button \"Apply\"", "+ Button \"Passed\""])
+    );
+    assert!(changed["changesIncomplete"].is_null() && changed["newWindows"].is_null());
+    assert_eq!(data(&mut p, "background", op.clone())["changes"], json!([]));
+
+    // A cut off list cannot prove that anything disappeared.
+    let mut cut = button("Next");
+    cut["truncated"] = true.into();
+    f.borrow_mut().after = Some(cut);
+    let partial = data(&mut p, "background", op.clone());
+    assert_eq!(partial["changes"], json!(["+ Button \"Next\""]));
+    assert_eq!(partial["changesIncomplete"], true);
+
+    let mut many = button("Next");
+    many["elements"] = (0..30)
+        .map(|i| json!({"role":"Text","name":format!("Row {i}")}))
+        .collect();
+    f.borrow_mut().after = Some(many);
+    let long = data(&mut p, "background", op.clone());
+    assert_eq!(long["changes"].as_array().unwrap().len(), 20);
+    assert_eq!(long["moreChanges"], 12);
+
+    // The window closing is an outcome, not a failed action.
+    f.borrow_mut().after = Some(json!({"window":{"id":"8","pid":1},"elements":[]}));
+    let closed = data(&mut p, "background", op);
+    assert_eq!(closed["dispatched"], true);
+    assert_eq!(closed["changesError"]["code"], "window_unavailable");
+    assert_eq!(f.borrow().sent.len(), 5);
+}
+
+#[test]
+fn content_from_another_process_is_allowed_unless_that_app_is_blocked() {
+    let (mut p, f) = setup(Policy {
+        allowed: vec!["example".into()],
+        ..Policy::default()
+    });
+    f.borrow_mut().hosted = vec![json!({"pid":77,"processName":"msedgewebview2"})];
+    f.borrow_mut().controls = Some(json!({"controls":[],"totalControls":0,
+        "matchedControls":0,"skippedControls":3,"truncated":false}));
+    let empty = inspect(&mut p, json!({"windowId":"5"}));
+    assert_eq!(f.borrow().reads.last().unwrap().1["hosted"], json!([77]));
+    let notes = empty["notes"].to_string();
+    assert!(notes.contains("computer_ui_tree") && notes.contains("Skipped 3"));
+    f.borrow_mut().hosted = vec![json!({"pid":78,"processName":"Bitwarden"})];
+    for (tool, args) in [
+        ("background", json!({"windowId":"5","action":"inspect"})),
+        ("ui_tree", json!({"windowId":"5"})),
+        (
+            "wait",
+            json!({"windowId":"5","ms":50,"untilText":"a","screenshotAfter":false}),
+        ),
+    ] {
+        let blocked = call(&mut p, tool, args);
+        assert_eq!(
+            blocked["structuredContent"]["error"]["code"], "policy_denied",
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn errors_state_the_limit_and_recovery_without_echoing_input() {
+    let (mut p, _) = setup(Policy::default());
+    for (tool, args, expected) in [
+        ("wait", json!({"ms":5}), "/ms: must be from 50 to 10000"),
+        ("wait", json!({}), "/arguments: missing ms"),
+        (
+            "mouse",
+            json!({"action":"secret"}),
+            "/action: must be one of",
+        ),
+        ("wait", json!({"ms":60,"secret":1}), "allowed: "),
+        (
+            "wait",
+            json!({"ms":"secret"}),
+            "/ms: must be of type integer",
+        ),
+        (
+            "background",
+            json!({"windowId":"","action":"inspect"}),
+            "/windowId: length must be at least 1",
+        ),
+        (
+            "batch",
+            json!({"steps":[{"action":"wait","ms":1}]}),
+            "/steps/0/ms: must be from 10 to 5000",
+        ),
+        (
+            "batch",
+            json!({"steps":[{"action":"type","secret":"a"}]}),
+            "/steps/0: ",
+        ),
+        (
+            "batch",
+            json!({"steps":[{"action":"secret"}]}),
+            "/steps/0/action: must be one of move, click",
+        ),
+    ] {
+        let result = call(&mut p, tool, args);
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(expected), "{text}");
+        assert!(text.contains("Recovery (invalid_arguments)"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+    }
+}
+
+#[test]
+fn tree_explains_empty_and_shallow_results() {
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().tree = Some(json!({"elements":[]}));
+    let mut text = |args: V| {
+        call(&mut p, "ui_tree", args)["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(text(json!({"roles":["textbox"]})).contains("Nothing matched down to maxDepth 6"));
+    f.borrow_mut().tree = Some(json!({"elements":[{"role":"Pane","name":"Web","depth":6}]}));
+    assert!(text(json!({})).contains("Stopped at maxDepth 6"));
+    assert!(!text(json!({"maxDepth":15})).contains("Stopped"));
 }

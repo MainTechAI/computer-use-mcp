@@ -13,9 +13,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
-using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,7 +24,6 @@ public static class T3ComputerUseNative
     // --- DPI Awareness ---
     private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
     private const int PROCESS_PER_MONITOR_DPI_AWARE = 2;
-    private const int MDT_EFFECTIVE_DPI = 0;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -37,12 +33,6 @@ public static class T3ComputerUseNative
 
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
-
-    [DllImport("shcore.dll")]
-    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
 
     // --- System Metrics ---
     private const int SM_XVIRTUALSCREEN = 76;
@@ -159,7 +149,7 @@ public static class T3ComputerUseNative
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
-    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr hWnd);
@@ -210,15 +200,9 @@ public static class T3ComputerUseNative
     private static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("dwmapi.dll")]
-    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
-
-    [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
-    private const int GWL_EXSTYLE = -20;
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
-    private const int DWMWA_CLOAKED = 14;
     private const int SW_MINIMIZE = 6;
     private const int SW_MAXIMIZE = 3;
     private const int SW_RESTORE = 9;
@@ -259,83 +243,11 @@ public static class T3ComputerUseNative
         }
     }
 
-    public static Dictionary<string, object> GetVirtualBounds()
-    {
-        int x = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        int y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        int w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        int h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        if (w <= 0 || h <= 0)
-        {
-            var b = Screen.PrimaryScreen.Bounds;
-            x = b.X; y = b.Y; w = b.Width; h = b.Height;
-        }
-        return new Dictionary<string, object>
-        {
-            { "x", x },
-            { "y", y },
-            { "width", w },
-            { "height", h }
-        };
-    }
-
     public static Dictionary<string, object> GetCursor()
     {
         POINT pt;
         GetCursorPos(out pt);
         return new Dictionary<string, object> { { "x", pt.X }, { "y", pt.Y } };
-    }
-
-    public static List<Dictionary<string, object>> GetDisplays()
-    {
-        var list = new List<Dictionary<string, object>>();
-        var screens = Screen.AllScreens;
-        for (int i = 0; i < screens.Length; i++)
-        {
-            var s = screens[i];
-            double scale = 1.0;
-            try
-            {
-                POINT center = new POINT
-                {
-                    X = s.Bounds.X + s.Bounds.Width / 2,
-                    Y = s.Bounds.Y + s.Bounds.Height / 2
-                };
-                IntPtr hMon = MonitorFromPoint(center, 2);
-                uint dpiX, dpiY;
-                if (hMon != IntPtr.Zero && GetDpiForMonitor(hMon, MDT_EFFECTIVE_DPI, out dpiX, out dpiY) == 0 && dpiX > 0)
-                {
-                    scale = Math.Round(dpiX / 96.0, 2);
-                }
-            }
-            catch { }
-
-            list.Add(new Dictionary<string, object>
-            {
-                { "index", i },
-                { "id", s.DeviceName },
-                { "name", s.DeviceName },
-                { "primary", s.Primary },
-                { "bounds", new Dictionary<string, object>
-                    {
-                        { "x", s.Bounds.X },
-                        { "y", s.Bounds.Y },
-                        { "width", s.Bounds.Width },
-                        { "height", s.Bounds.Height }
-                    }
-                },
-                { "workArea", new Dictionary<string, object>
-                    {
-                        { "x", s.WorkingArea.X },
-                        { "y", s.WorkingArea.Y },
-                        { "width", s.WorkingArea.Width },
-                        { "height", s.WorkingArea.Height }
-                    }
-                },
-                { "scaleFactor", scale }
-            });
-        }
-        return list;
     }
 
     private static RECT GetAccurateWindowRect(IntPtr hWnd)
@@ -396,50 +308,6 @@ public static class T3ComputerUseNative
             { "isMinimized", IsIconic(hWnd) },
             { "isFocused", (hWnd == foreground) }
         };
-    }
-
-    public static Dictionary<string, object> GetActiveWindow()
-    {
-        IntPtr fg = GetForegroundWindow();
-        if (fg == IntPtr.Zero) return null;
-        return BuildWindowInfo(fg, fg);
-    }
-
-    public static List<Dictionary<string, object>> ListWindows()
-    {
-        var result = new List<Dictionary<string, object>>();
-        IntPtr fg = GetForegroundWindow();
-        EnumWindows((hWnd, lParam) =>
-        {
-            if (!IsWindowVisible(hWnd)) return true;
-
-            int exStyle = GetWindowLongW(hWnd, GWL_EXSTYLE);
-            if ((exStyle & WS_EX_TOOLWINDOW) != 0) return true;
-
-            int cloaked = 0;
-            try
-            {
-                if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0)
-                {
-                    return true;
-                }
-            }
-            catch { }
-
-            int len = GetWindowTextLengthW(hWnd);
-            if (len <= 0) return true;
-
-            var info = BuildWindowInfo(hWnd, fg);
-            if (info == null) return true;
-            var bounds = (Dictionary<string, object>)info["bounds"];
-            if ((int)bounds["width"] <= 1 && (int)bounds["height"] <= 1 && !(bool)info["isMinimized"])
-            {
-                return true;
-            }
-            result.Add(info);
-            return true;
-        }, IntPtr.Zero);
-        return result;
     }
 
     private static IntPtr ParseHwnd(string id)
@@ -966,148 +834,6 @@ public static class T3ComputerUseNative
         }
     }
 
-    // --- Screenshot ---
-    private static ImageCodecInfo GetEncoder(ImageFormat format)
-    {
-        return ImageCodecInfo.GetImageDecoders().FirstOrDefault(c => c.FormatID == format.Guid);
-    }
-
-    private static void DrawCursorMarker(Graphics g, float cx, float cy)
-    {
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        const float outerR = 11f;
-        const float innerR = 4f;
-        const float cross = 16f;
-
-        using (var shadowPen = new Pen(Color.FromArgb(210, 0, 0, 0), 3.5f))
-        using (var brightPen = new Pen(Color.FromArgb(245, 255, 59, 48), 1.8f))
-        using (var centerBrush = new SolidBrush(Color.FromArgb(255, 255, 230, 0)))
-        {
-            g.DrawLine(shadowPen, cx - cross, cy, cx - innerR, cy);
-            g.DrawLine(shadowPen, cx + innerR, cy, cx + cross, cy);
-            g.DrawLine(shadowPen, cx, cy - cross, cx, cy - innerR);
-            g.DrawLine(shadowPen, cx, cy + innerR, cx, cy + cross);
-            g.DrawEllipse(shadowPen, cx - outerR, cy - outerR, outerR * 2, outerR * 2);
-
-            g.DrawLine(brightPen, cx - cross, cy, cx - innerR, cy);
-            g.DrawLine(brightPen, cx + innerR, cy, cx + cross, cy);
-            g.DrawLine(brightPen, cx, cy - cross, cx, cy - innerR);
-            g.DrawLine(brightPen, cx, cy + innerR, cx, cy + cross);
-            g.DrawEllipse(brightPen, cx - outerR, cy - outerR, outerR * 2, outerR * 2);
-
-            g.FillEllipse(centerBrush, cx - 2.2f, cy - 2.2f, 4.4f, 4.4f);
-        }
-    }
-
-    public static Dictionary<string, object> CaptureScreenshot(
-        int originX, int originY, int width, int height,
-        int maxWidth, int maxHeight,
-        string format, int quality, bool showCursor,
-        object displayIndex, string label)
-    {
-        if (width <= 0 || height <= 0)
-            throw new ArgumentException("Invalid capture size: " + width + "x" + height);
-
-        double ratio = 1.0;
-        if (maxWidth > 0 && width > maxWidth) ratio = Math.Min(ratio, (double)maxWidth / width);
-        if (maxHeight > 0 && height > maxHeight) ratio = Math.Min(ratio, (double)maxHeight / height);
-
-        int outW = Math.Max(1, (int)Math.Round(width * ratio));
-        int outH = Math.Max(1, (int)Math.Round(height * ratio));
-        double scaleX = (double)width / outW;
-        double scaleY = (double)height / outH;
-
-        POINT cursor;
-        GetCursorPos(out cursor);
-
-        byte[] bytes;
-        string mimeType;
-
-        using (var rawBmp = new Bitmap(width, height, PixelFormat.Format24bppRgb))
-        {
-            using (var rawG = Graphics.FromImage(rawBmp))
-            {
-                rawG.CopyFromScreen(originX, originY, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
-            }
-
-            Bitmap targetBmp = rawBmp;
-            bool ownsTarget = false;
-            if (outW != width || outH != height)
-            {
-                targetBmp = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
-                ownsTarget = true;
-                using (var g = Graphics.FromImage(targetBmp))
-                {
-                    g.CompositingQuality = CompositingQuality.HighQuality;
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.SmoothingMode = SmoothingMode.HighQuality;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.DrawImage(rawBmp, 0, 0, outW, outH);
-                }
-            }
-
-            try
-            {
-                if (showCursor && cursor.X >= originX && cursor.X < originX + width && cursor.Y >= originY && cursor.Y < originY + height)
-                {
-                    float cx = (float)((cursor.X - originX) / scaleX);
-                    float cy = (float)((cursor.Y - originY) / scaleY);
-                    using (var g = Graphics.FromImage(targetBmp))
-                    {
-                        DrawCursorMarker(g, cx, cy);
-                    }
-                }
-
-                using (var ms = new MemoryStream())
-                {
-                    bool isPng = string.Equals(format, "png", StringComparison.OrdinalIgnoreCase);
-                    if (isPng)
-                    {
-                        targetBmp.Save(ms, ImageFormat.Png);
-                        mimeType = "image/png";
-                    }
-                    else
-                    {
-                        var jpegEncoder = GetEncoder(ImageFormat.Jpeg);
-                        var ep = new EncoderParameters(1);
-                        int q = Math.Max(10, Math.Min(100, quality > 0 ? quality : 85));
-                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)q);
-                        targetBmp.Save(ms, jpegEncoder, ep);
-                        mimeType = "image/jpeg";
-                    }
-                    bytes = ms.ToArray();
-                }
-            }
-            finally
-            {
-                if (ownsTarget) targetBmp.Dispose();
-            }
-        }
-
-        return new Dictionary<string, object>
-        {
-            { "base64", Convert.ToBase64String(bytes) },
-            { "mimeType", mimeType },
-            { "cursor", new Dictionary<string, object> { { "x", cursor.X }, { "y", cursor.Y } } },
-            { "activeWindow", GetActiveWindow() },
-            { "mapping", new Dictionary<string, object>
-                {
-                    { "originX", originX },
-                    { "originY", originY },
-                    { "sourceWidth", width },
-                    { "sourceHeight", height },
-                    { "imageWidth", outW },
-                    { "imageHeight", outH },
-                    { "scaleX", scaleX },
-                    { "scaleY", scaleY },
-                    { "displayIndex", displayIndex },
-                    { "label", label },
-                    { "capturedAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }
-                }
-            }
-        };
-    }
-
     // --- UI Automation client ---
     // The COM client creates elements for native controls several times faster
     // than the managed System.Windows.Automation wrapper. Members named Slot
@@ -1136,7 +862,8 @@ public static class T3ComputerUseNative
         [return: MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)]
         int[] GetRuntimeId();
         IUIAutomationElement FindFirst(int scope, [MarshalAs(UnmanagedType.IUnknown)] object condition);
-        void Slot3(); void Slot4(); void Slot5();
+        IUIAutomationElementArray FindAll(int scope, [MarshalAs(UnmanagedType.IUnknown)] object condition);
+        void Slot4(); void Slot5();
         IUIAutomationElement BuildUpdatedCache(IUIAutomationCacheRequest cache);
         [return: MarshalAs(UnmanagedType.Struct)]
         object GetCurrentPropertyValue(int property);
@@ -1146,6 +873,13 @@ public static class T3ComputerUseNative
         void Slot10(); void Slot11(); void Slot12();
         [return: MarshalAs(UnmanagedType.IUnknown)]
         object GetCurrentPattern(int pattern);
+    }
+
+    [ComImport, Guid("14314595-B4BC-4055-95F2-58F2E42C9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationElementArray
+    {
+        int GetLength();
+        IUIAutomationElement GetElement(int index);
     }
 
     [ComImport, Guid("B32A92B5-BC25-4078-9C08-D7EE95C48E03"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -1268,10 +1002,37 @@ public static class T3ComputerUseNative
     // first scan would otherwise return just the title bar buttons.
     private static readonly Dictionary<IntPtr, Stopwatch> emptyPages = new Dictionary<IntPtr, Stopwatch>();
 
+    // The page may be nested several levels deep and owned by another process,
+    // as in WebView2 apps.
+    private static bool HostsWebContent(IntPtr hwnd)
+    {
+        bool found = false;
+        var name = new StringBuilder(64);
+        EnumChildWindows(hwnd, (child, lParam) =>
+        {
+            GetClassNameW(child, name, name.Capacity);
+            found = name.ToString() == "Chrome_RenderWidgetHostHWND" && IsWindowVisible(child);
+            return !found;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    private static bool HasPageContent(IUIAutomationElement root, object page)
+    {
+        var first = root.FindFirst(4 /* TreeScope_Descendants */, page);
+        if (first == null) return false;
+        if (controlWalker.GetFirstChildElement(first) != null) return true;
+        // An app can host an empty helper page next to the one it shows.
+        var pages = root.FindAll(4, page);
+        for (int i = 1; i < pages.GetLength(); i++)
+            if (controlWalker.GetFirstChildElement(pages.GetElement(i)) != null) return true;
+        return false;
+    }
+
     // False when the window hosts web content that is not readable yet.
     private static bool WaitForWebContent(IntPtr hwnd)
     {
-        if (FindWindowExW(hwnd, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null) == IntPtr.Zero) return true;
+        if (!HostsWebContent(hwnd)) return true;
         Stopwatch failed;
         // Do not repeat the full wait on every poll of a page that stays empty.
         bool once = emptyPages.TryGetValue(hwnd, out failed) && failed.ElapsedMilliseconds < 30000;
@@ -1281,8 +1042,7 @@ public static class T3ComputerUseNative
         {
             try
             {
-                var document = automation.ElementFromHandle(hwnd).FindFirst(4 /* TreeScope_Descendants */, page);
-                if (document != null && controlWalker.GetFirstChildElement(document) != null)
+                if (HasPageContent(automation.ElementFromHandle(hwnd), page))
                 {
                     emptyPages.Remove(hwnd);
                     return true;
@@ -1441,6 +1201,7 @@ public static class T3ComputerUseNative
                     if (val != null) node["value"] = val;
                     if (valueTruncated) node["valueTruncated"] = true;
                     if (toggleState != null) node["toggleState"] = toggleState;
+                    if (el.HasSelect && el.IsSelected) node["isSelected"] = true;
                     if (isPassword) node["isPassword"] = true;
                     elements.Add(node);
                 }
@@ -1576,9 +1337,9 @@ public static class T3ComputerUseNative
             automationId.Length + ":" + automationId + ":" + el.Name;
     }
 
-    private static bool CanUse(Control el, int pid)
+    private static bool CanUse(Control el, ICollection<int> pids)
     {
-        return el.Pid == pid && el.IsEnabled && !el.IsOffscreen && !el.IsPassword;
+        return pids.Contains(el.Pid) && el.IsEnabled && !el.IsOffscreen && !el.IsPassword;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -1634,7 +1395,7 @@ public static class T3ComputerUseNative
 
     private static bool AllowsBackgroundSetValue(string role, bool insideItem)
     {
-        return !insideItem && role != null && role != "ScrollBar" && !IsItemContainerType(role);
+        return !insideItem && role != null && role != "ScrollBar" && role != "TitleBar" && !IsItemContainerType(role);
     }
 
     private static bool HasItemContainerAncestor(Control target, IUIAutomationElement root)
@@ -1729,7 +1490,7 @@ public static class T3ComputerUseNative
         return new InvalidOperationException("Background '" + action + "' failed: " + (string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message) + ". Inspect this window again.");
     }
 
-    public static object Background(string id, int pid, string title, string action, string key, string text, string query, string[] roles, int offset, int limit)
+    public static object Background(string id, int pid, string title, string action, string key, string text, string query, string[] roles, int offset, int limit, int[] hosted)
     {
         var hwnd = ParseHwnd(id);
         if (!IsWindow(hwnd))
@@ -1744,14 +1505,16 @@ public static class T3ComputerUseNative
         try
         {
             InitAutomation();
+            // Web views and Store apps draw child windows owned by another process.
+            // The Rust host lists those owners and checks them against the policy.
+            var pids = new HashSet<int>(hosted) { pid };
             if (action == "inspect")
             {
-                inspections.Remove(id);
-                inspectionOrder.Remove(id);
                 var page = new Dictionary<string, IUIAutomationElement>();
                 var wanted = new HashSet<string>((roles ?? new string[0]).Select(s => s.Trim()).Where(s => s.Length > 0), StringComparer.OrdinalIgnoreCase);
                 query = (query ?? "").Trim();
-                int totalControls = 0, matchedControls = 0;
+                int totalControls = 0, matchedControls = 0, skippedControls = 0;
+                var availableRoles = new Dictionary<string, int>();
                 if (limit < 1 || limit > 250) limit = 250;
                 var controls = new List<Dictionary<string, object>>();
                 bool truncated = !WaitForWebContent(hwnd);
@@ -1775,7 +1538,12 @@ public static class T3ComputerUseNative
                             if (visited + queue.Count >= 2500) { truncated = true; break; }
                             queue.Enqueue(Tuple.Create(child, childInsideItem));
                         }
-                        if (el.Pid != pid || !el.IsEnabled || el.IsOffscreen || role == null) continue;
+                        if (!el.IsEnabled || el.IsOffscreen || role == null) continue;
+                        if (!pids.Contains(el.Pid))
+                        {
+                            if (el.HasInvoke || el.HasToggle || el.HasSelect || (el.HasValue && !el.IsReadOnly)) skippedControls++;
+                            continue;
+                        }
                         var actions = new List<string>();
                         string value = null;
                         if (el.HasInvoke) actions.Add("invoke");
@@ -1791,14 +1559,19 @@ public static class T3ComputerUseNative
                         }
                         if (el.HasValue)
                         {
-                            if (!el.IsReadOnly && AllowsBackgroundSetValue(role, insideItem))
+                            // Web checkboxes also expose an empty text value next to their state.
+                            if (!el.IsReadOnly && !el.HasToggle && AllowsBackgroundSetValue(role, insideItem))
                                 actions.Add("setValue");
-                            value = el.Value;
+                            var content = el.Value;
+                            if (value == null || (!el.HasToggle && !string.IsNullOrEmpty(content))) value = content;
                         }
                         if (actions.Count == 0) continue;
                         string token = ControlKey(el);
                         var name = string.IsNullOrEmpty(el.Name) ? el.AutomationId : el.Name;
                         totalControls++;
+                        int seen;
+                        availableRoles.TryGetValue(role, out seen);
+                        availableRoles[role] = seen + 1;
                         if (wanted.Count != 0 && !wanted.Contains(role)) continue;
                         if (query.Length > 0 && name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
                             role.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
@@ -1815,6 +1588,15 @@ public static class T3ComputerUseNative
                     catch (InvalidOperationException) { }
                     catch (COMException) { }
                 }
+                // A narrower or later inspection keeps controls found earlier usable.
+                // Each one is checked again before an action.
+                Dictionary<string, IUIAutomationElement> known;
+                if (inspections.TryGetValue(id, out known) && known.Count + page.Count <= 2500)
+                {
+                    foreach (var pair in page) known[pair.Key] = pair.Value;
+                    page = known;
+                }
+                inspectionOrder.Remove(id);
                 if (inspectionOrder.Count >= 16)
                 {
                     inspections.Remove(inspectionOrder[0]);
@@ -1822,7 +1604,7 @@ public static class T3ComputerUseNative
                 }
                 inspections[id] = page;
                 inspectionOrder.Add(id);
-                return new { controls, truncated, totalControls, matchedControls };
+                return new { controls, truncated, totalControls, matchedControls, skippedControls, availableRoles };
             }
 
             Dictionary<string, IUIAutomationElement> background;
@@ -1830,7 +1612,7 @@ public static class T3ComputerUseNative
             if (!inspections.TryGetValue(id, out background) || !background.TryGetValue(key, out element))
                 throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
             var target = new Control(element, true);
-            if (!CanUse(target, pid) || ControlKey(target) != key)
+            if (!CanUse(target, pids) || ControlKey(target) != key)
                 throw new InvalidOperationException("Stale, disabled or protected background control. Inspect again.");
             var root = automation.ElementFromHandle(hwnd);
             var parent = element;
@@ -1915,101 +1697,6 @@ function Handle-Request($req) {
         'ping' {
             return @{ ok = $true; dpiAware = [T3ComputerUseNative]::DpiAware }
         }
-        'getStatus' {
-            return @{
-                platform = 'windows'
-                driverName = 'windows-win32-uia'
-                dpiAware = [T3ComputerUseNative]::DpiAware
-                virtualBounds = [T3ComputerUseNative]::GetVirtualBounds()
-                displays = @([T3ComputerUseNative]::GetDisplays())
-                cursor = [T3ComputerUseNative]::GetCursor()
-                activeWindow = [T3ComputerUseNative]::GetActiveWindow()
-                permissions = @{
-                    screenCapture = 'not_required'
-                    inputControl = 'not_required'
-                    accessibility = 'not_required'
-                    notes = 'Windows Win32 SendInput + GDI+ + UI Automation ready. Note: elevated (Administrator) target windows require running T3 Code elevated.'
-                }
-            }
-        }
-        'getDisplays' {
-            return @{ displays = @([T3ComputerUseNative]::GetDisplays()) }
-        }
-        'getCursorPosition' {
-            return [T3ComputerUseNative]::GetCursor()
-        }
-        'screenshot' {
-            $displays = [T3ComputerUseNative]::GetDisplays()
-            $vb = [T3ComputerUseNative]::GetVirtualBounds()
-            $originX = [int]$vb['x']
-            $originY = [int]$vb['y']
-            $width = [int]$vb['width']
-            $height = [int]$vb['height']
-            $displayIdx = $null
-            $label = 'virtual-desktop'
-
-            if ($null -ne $p.region) {
-                $originX = [int]$p.region.x
-                $originY = [int]$p.region.y
-                $width = [int]$p.region.width
-                $height = [int]$p.region.height
-                $label = "region:$originX,$originY,${width}x${height}"
-            } elseif ($null -ne $p.windowId -and [string]$p.windowId -ne '') {
-                $wins = [T3ComputerUseNative]::ListWindows()
-                $win = $wins | Where-Object { $_['id'] -eq [string]$p.windowId } | Select-Object -First 1
-                if ($null -eq $win) {
-                    throw "Window not found or hidden: $($p.windowId)"
-                }
-                if ($win['isMinimized']) {
-                    throw "Cannot capture minimized window '$($win['title'])'. Restore or focus it first."
-                }
-                $wb = $win['bounds']
-                $originX = [int]$wb['x']
-                $originY = [int]$wb['y']
-                $width = [int]$wb['width']
-                $height = [int]$wb['height']
-                $label = "window:$($win['title'])"
-            } elseif ($p.display -eq 'all') {
-                $label = 'display:all'
-            } elseif ($null -ne $p.display) {
-                $idx = [int]$p.display
-                if ($idx -lt 0 -or $idx -ge $displays.Count) {
-                    throw "Display index $idx out of range (0..$($displays.Count - 1))."
-                }
-                $d = $displays[$idx]
-                $db = $d['bounds']
-                $originX = [int]$db['x']
-                $originY = [int]$db['y']
-                $width = [int]$db['width']
-                $height = [int]$db['height']
-                $displayIdx = $idx
-                $label = "display:$idx"
-            } else {
-                $primary = $displays | Where-Object { $_['primary'] -eq $true } | Select-Object -First 1
-                if ($null -eq $primary -and $displays.Count -gt 0) { $primary = $displays[0] }
-                if ($null -ne $primary) {
-                    $db = $primary['bounds']
-                    $originX = [int]$db['x']
-                    $originY = [int]$db['y']
-                    $width = [int]$db['width']
-                    $height = [int]$db['height']
-                    $displayIdx = [int]$primary['index']
-                    $label = "display:$displayIdx"
-                }
-            }
-
-            $maxW = if ($null -ne $p.maxWidth) { [int]$p.maxWidth } else { 1280 }
-            $maxH = if ($null -ne $p.maxHeight) { [int]$p.maxHeight } else { 0 }
-            $fmt = if ($null -ne $p.format) { [string]$p.format } else { 'jpeg' }
-            $qual = if ($null -ne $p.quality) { [int]$p.quality } else { 85 }
-            $showCursor = if ($null -ne $p.showCursor) { [bool]$p.showCursor } else { $true }
-
-            return [T3ComputerUseNative]::CaptureScreenshot(
-                $originX, $originY, $width, $height,
-                $maxW, $maxH, $fmt, $qual, $showCursor,
-                $displayIdx, $label
-            )
-        }
         'mouseMove' {
             $smooth = if ($null -ne $p.smooth) { [bool]$p.smooth } else { $false }
             $dur = if ($null -ne $p.durationMs) { [int]$p.durationMs } else { 150 }
@@ -2074,12 +1761,6 @@ function Handle-Request($req) {
             [T3ComputerUseNative]::KeyHold([string]$p.key, [int]$p.durationMs)
             return @{ ok = $true }
         }
-        'listWindows' {
-            return @{ windows = @([T3ComputerUseNative]::ListWindows()) }
-        }
-        'getActiveWindow' {
-            return [T3ComputerUseNative]::GetActiveWindow()
-        }
         'focusWindow' {
             return [T3ComputerUseNative]::FocusWindow([string]$p.id)
         }
@@ -2125,7 +1806,8 @@ function Handle-Request($req) {
         }
         'background' {
             $roles = ConvertTo-StringArray $p.roles
-            return [T3ComputerUseNative]::Background([string]$p.window.id, [int]$p.window.pid, [string]$p.window.title, [string]$p.action, [string]$p.key, [string]$p.text, [string]$p.query, $roles, [int]$p.offset, [int]$p.maxControls)
+            $hosted = [int[]]@($p.hosted | Where-Object { $null -ne $_ })
+            return [T3ComputerUseNative]::Background([string]$p.window.id, [int]$p.window.pid, [string]$p.window.title, [string]$p.action, [string]$p.key, [string]$p.text, [string]$p.query, $roles, [int]$p.offset, [int]$p.maxControls, $hosted)
         }
         'getClipboard' {
             return @{ text = [T3ComputerUseNative]::GetClipboardText() }
@@ -2140,7 +1822,7 @@ function Handle-Request($req) {
     }
 }
 
-# Signal readiness to the Node.js host
+# Signal readiness to the Rust host
 [Console]::Out.WriteLine((@{ ready = $true; dpiAware = [T3ComputerUseNative]::DpiAware } | ConvertTo-Json -Compress))
 [Console]::Out.Flush()
 
