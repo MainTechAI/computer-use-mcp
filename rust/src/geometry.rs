@@ -8,6 +8,15 @@ fn round(x: f64) -> i32 {
     (x + 0.5).floor() as i32
 }
 
+/// Fit within maxWidth and maxHeight without ever upscaling.
+pub fn scaled_size(w: i32, h: i32, p: &V) -> (i32, i32) {
+    let ratio = (p["maxWidth"].as_f64().unwrap_or(1280.0) / f64::from(w))
+        .min(p["maxHeight"].as_f64().unwrap_or(65535.0) / f64::from(h))
+        .min(1.0);
+    let scaled = |n: i32| (f64::from(n) * ratio).round().max(1.0) as i32;
+    (scaled(w), scaled(h))
+}
+
 pub fn point(x: f64, y: f64, screen: bool, c: &V, b: &V) -> Result<V> {
     let axis =
         |v: f64, k: &str, size: &str, origin: &str, pixels: &str, scale: &str| -> Result<i32> {

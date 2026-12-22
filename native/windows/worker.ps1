@@ -2140,7 +2140,7 @@ function Handle-Request($req) {
     }
 }
 
-# Signal readiness to the Node.js host
+# Signal readiness to the Rust host
 [Console]::Out.WriteLine((@{ ready = $true; dpiAware = [T3ComputerUseNative]::DpiAware } | ConvertTo-Json -Compress))
 [Console]::Out.Flush()
 

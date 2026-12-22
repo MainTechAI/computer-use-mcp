@@ -13,20 +13,19 @@ T3 Code supports local stdio MCP servers natively via `~/.t3/userdata/settings.j
 
 ### Build & Verify Locally
 ```bash
-npm install
-npm run build
-npm run doctor
+cargo build --manifest-path rust/Cargo.toml --release --locked
+rust/target/release/desktop-control --check
 ```
 
-Verify the `doctor` output shows `"ok": true`, `"dpiAware": true` (on Windows), your display bounds, and a fast screenshot timing.
+Verify that the output shows `"dpiAware": true`, your display count and a capture mapping.
 
 ### Register in T3 Code
 
 Use `desktop-control` as the server name. If you registered this project as `computer-use`, [update the existing registration](../README.md#install-in-t3-code) to avoid a name conflict in Claude Code.
 
-1. In **Settings → Tools → Add MCP Server**, enter the name `desktop-control`, command `node` (or absolute path to `node.exe`), and args `["<repo>/dist/index.js"]`.
+1. In **Settings → Tools → Add MCP Server**, enter the name `desktop-control`, the command `<repo>/rust/target/release/desktop-control` (`.exe` on Windows) and no arguments.
 2. Ask a T3 Code agent to register `desktop-control` with `t3_mcp_server_update` for the environment or a single `projectId`.
-3. Run `node dist/index.js --print-t3-config` to generate the `desktop-control` entry for `mcpServers`.
+3. Run `desktop-control --print-t3-config` to generate the `desktop-control` entry for `mcpServers`.
 
 > **Important:** T3 Code reads `settings.json` immediately on save, and **new agent sessions** receive the MCP server when they start. Start a fresh thread after adding it to test live!
 
@@ -42,7 +41,7 @@ Once registered, open a new T3 Code thread and try:
 To install instructions for the `desktop-control` MCP server across **Claude Code**, **Codex**, and **Antigravity**, run the following command.
 
 ```bash
-npm run install-agent-docs
+rust/target/release/desktop-control --install-agent-docs
 ```
 
 This idempotently updates (preserving any existing user rules via `<!-- computer-use-mcp:start/end -->` markers):
@@ -50,7 +49,7 @@ This idempotently updates (preserving any existing user rules via `<!-- computer
 - **Codex:** `~/.codex/AGENTS.md` and `~/.codex/skills/computer-use/SKILL.md`
 - **Antigravity:** `~/.gemini/GEMINI.md`, `~/.gemini/config/GEMINI.md`, and `~/.gemini/config/skills/computer-use/SKILL.md`
 
-Pass `--targets=all --project-dir=<path>` to also install per-project `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/computer-use/SKILL.md`, or `npm run uninstall-agent-docs` to remove cleanly.
+Pass `--targets=all --project-dir=<path>` to also install per-project `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/computer-use/SKILL.md`, or `--uninstall-agent-docs` to remove cleanly.
 
 ---
 
@@ -58,7 +57,7 @@ Pass `--targets=all --project-dir=<path>` to also install per-project `AGENTS.md
 
 ### Windows 10 / 11
 - **No extra OS privacy toggles required** for standard user apps.
-- Uses **Per-Monitor DPI Awareness v2** (`SetProcessDpiAwarenessContext`), Win32 `SendInput`, GDI+ `CopyFromScreen`, DWM extended window bounds, and **Windows UI Automation**.
+- Uses **Per-Monitor DPI Awareness v2** (`SetProcessDpiAwarenessContext`), Win32 `SendInput`, GDI and `PrintWindow` captures, DWM extended window bounds, and **Windows UI Automation**.
 - **UIPI / Elevated Windows**: Windows blocks non-elevated processes from sending input to Administrator windows (e.g., elevated Terminal, Task Manager, UAC prompts). This is an OS security boundary.
 
 ### macOS
@@ -79,17 +78,19 @@ Researching `pingdotgg/t3code` shows that open PR [#51076](https://github.com/pi
 
 ### How This Repo Maps Cleanly to an Upstream `pingdotgg/t3code` PR
 
+The upstream app is written in TypeScript, so everything except the worker script would be a port.
+
 | Component in This Repo | Upstream Location in `pingdotgg/t3code` | Notes |
 | --- | --- | --- |
 | `native/windows/worker.ps1` | `apps/server/src/computerUse/winNativeWorker.ps1` (or compiled C# helper) | Killable persistent stdio worker matching `Driver.ts` lifecycle in PR #51076 |
-| `src/drivers/windows.ts` | `apps/server/src/computerUse/winNative.ts` | Implements T3 Code's `Driver` protocol (snapshots, UIA tree, `SendInput`, window capture) |
-| `src/coordinates.ts` | `apps/server/src/computerUse/coordinates.ts` | Pure Per-Monitor DPI v2 + virtual desktop coordinate mapper |
-| `src/keys.ts` | `apps/server/src/computerUse/keys.ts` | Cross-platform key chord normalization mapped to Win32 `VK_*` + `KEYEVENTF_EXTENDEDKEY` |
-| `src/policy.ts` | Integrated with T3 Code's `ComputerUseSettings` (`allowAllApps`, `allowedApps`, `screenCaptureEnabled`) | Password redaction (`IsPassword`) and sensitive app protection |
+| `rust/src/windows.rs`, `rust/src/driver.rs` | `apps/server/src/computerUse/winNative.ts` | Implements T3 Code's `Driver` protocol (snapshots, UIA tree, `SendInput`, window capture) |
+| `rust/src/geometry.rs` | `apps/server/src/computerUse/coordinates.ts` | Pure Per-Monitor DPI v2 + virtual desktop coordinate mapper |
+| `rust/keys.json`, `rust/src/server/input.rs` | `apps/server/src/computerUse/keys.ts` | Cross-platform key chord normalization mapped to Win32 `VK_*` + `KEYEVENTF_EXTENDEDKEY` |
+| `rust/src/policy.rs` | Integrated with T3 Code's `ComputerUseSettings` (`allowAllApps`, `allowedApps`, `screenCaptureEnabled`) | Password redaction (`IsPassword`) and sensitive app protection |
 
 ### Key Lessons Incorporated from T3 Code Issues (#52675, #52676)
 - **Batch execution without per-step focus thrashing** (addresses #52675): `computer_batch` executes multi-step pointer/keyboard sequences continuously with a single `focus_window` step instead of re-activating on every click.
-- **Clean worker shutdown**: `WindowsDesktopDriver.dispose()` closes stdin cleanly before terminating the worker so no input modifiers or app activations are left stuck.
+- **Clean worker shutdown**: The worker belongs to one MCP session and ends with it. A worker that times out is discarded and its request is never replayed.
 - **DPI & multi-monitor correctness**: Negative virtual-screen origins (e.g. a monitor left of primary) and fractional scaling (`125%`, `150%`, `175%`) are handled natively via `MOUSEEVENTF_VIRTUALDESK` + Per-Monitor DPI v2.
 
 ---
@@ -109,6 +110,6 @@ Because T3 Code orchestrates multiple agent vendors (**Claude, Codex, Antigravit
      3. **Specific vendor(s) or external CLI sync** (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`)
 3. **Automatic Injection & Optional File Sync**:
    - T3 Code injects active global + project memories into `<t3_code_instructions>` at session start for **every** provider automatically.
-   - Optionally mirrors a managed block (`<!-- t3-code-memory:start/end -->`, using the same idempotent upsert pattern implemented in `src/agentDocs.ts`) to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/GEMINI.md` so standalone CLIs stay in sync too.
+   - Optionally mirrors a managed block (`<!-- t3-code-memory:start/end -->`, using the same idempotent upsert pattern implemented in `rust/src/agent_docs.rs`) to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/GEMINI.md` so standalone CLIs stay in sync too.
 4. **Settings UI (`Settings → Memory`)**:
    - View, edit, toggle, or delete saved memories per project or globally.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::geometry::scaled_size;
 use anyhow::{Context, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -376,12 +377,4 @@ pub(super) fn screenshot(p: &V) -> Result<V> {
     });
     shot["base64"] = V::String(STANDARD.encode(out));
     Ok(shot)
-}
-
-fn scaled_size(w: i32, h: i32, p: &V) -> (i32, i32) {
-    let ratio = (p["maxWidth"].as_f64().unwrap_or(1280.0) / f64::from(w))
-        .min(p["maxHeight"].as_f64().unwrap_or(65535.0) / f64::from(h))
-        .min(1.0);
-    let scaled = |n: i32| (f64::from(n) * ratio).round().max(1.0) as i32;
-    (scaled(w), scaled(h))
 }

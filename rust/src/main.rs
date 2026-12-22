@@ -1,6 +1,16 @@
+mod agent_docs;
 mod driver;
 mod geometry;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod linux;
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod macos;
 mod policy;
+#[cfg(any(not(windows), test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod process;
 mod protocol;
 mod server;
 #[cfg(test)]
@@ -8,23 +18,54 @@ mod tests;
 #[cfg(windows)]
 mod windows;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use driver::{Desktop, Driver};
 use serde_json::json;
 
+const HELP: &str = "\
+desktop-control: native desktop control over MCP for T3 Code
+
+Usage:
+  desktop-control                         Serve MCP over stdin and stdout
+  desktop-control --probe                 Print a desktop summary
+  desktop-control --check                 Also take a small screenshot and check the native worker
+  desktop-control --print-t3-config       Print a T3 Code registration
+  desktop-control --install-agent-docs    Install instructions and the skill for Claude, Codex and Antigravity
+  desktop-control --uninstall-agent-docs  Remove only the managed instructions and skill
+  desktop-control --version
+
+Options for the agent docs commands:
+  --targets=<list>          claude, codex, antigravity, project or all (default: the first three)
+  --project-dir=<path>      Folder for the project target (default: current folder)
+  --all-t3-projects         Also cover every folder under ~/.t3/projects
+  --t3-projects-dir=<path>  Use another folder with --all-t3-projects
+  --exclude=<list>          Project folder names to skip with --all-t3-projects
+  --dry-run                 Report changes without writing files";
+
 fn main() -> Result<()> {
-    let mut desktop = Desktop::default();
-    match std::env::args().nth(1).as_deref() {
-        None => protocol::serve(desktop)?,
-        Some("--version") => println!("{}", env!("CARGO_PKG_VERSION")),
-        Some("--print-t3-config") => {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((command, options)) = args.split_first() else {
+        return protocol::serve(Desktop::default());
+    };
+    if let mode @ ("--install-agent-docs" | "--uninstall-agent-docs") = command.as_str() {
+        let options = agent_docs::Options::parse(options)?;
+        let report = agent_docs::apply(mode == "--install-agent-docs", &options)?;
+        println!("{report:#}");
+        return Ok(());
+    }
+    ensure!(options.is_empty(), "Too many arguments. Use --help");
+    match command.as_str() {
+        "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
+        "--help" | "-h" => println!("{HELP}"),
+        "--print-t3-config" => {
             let config = json!({"mcpServers":{"desktop-control":{
                 "command":std::env::current_exe()?,"args":[],
                 "env":{"COMPUTER_USE_FAILSAFE_CORNER":"true","COMPUTER_USE_MAX_WIDTH":"1280"}
             }}});
             println!("{config:#}");
         }
-        Some(mode @ ("--probe" | "--check")) => {
+        mode @ ("--probe" | "--check") => {
+            let mut desktop = Desktop::default();
             let status = desktop.call("getStatus", &json!({}))?;
             let mut summary = json!({"platform":status["platform"],"driverName":status["driverName"],
                 "displays":status["displays"].as_array().map(Vec::len),"dpiAware":status["dpiAware"]});
@@ -36,9 +77,6 @@ fn main() -> Result<()> {
             }
             println!("{summary:#}");
         }
-        Some("--help" | "-h") => println!(
-            "desktop-control [--version | --probe | --check | --print-t3-config]\nWith no arguments, serve MCP over stdio."
-        ),
         _ => bail!("Unknown argument. Use --help"),
     }
     Ok(())
