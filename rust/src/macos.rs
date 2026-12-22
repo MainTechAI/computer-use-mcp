@@ -40,6 +40,7 @@ pub fn call(method: &str, p: &V) -> Result<V> {
             request["window"] = window;
             process::helper("swift", BACKGROUND, &request)
         }
+        "hostedProcesses" => Ok(json!({"processes":[]})),
         "background" => process::helper("swift", BACKGROUND, p),
         "focusWindow" => focus(p),
         "restoreWindow" => focus(p).map(|_| V::Null),

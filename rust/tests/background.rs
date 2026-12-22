@@ -38,7 +38,7 @@ fn wait_for_idle_pointer(client: &mut Client) {
 
 fn timed(client: &mut Client, label: &str, args: V) -> V {
     let start = Instant::now();
-    let result = client.data("background", args);
+    let result = client.inspect(args);
     println!("{label}: {} ms", start.elapsed().as_millis());
     result
 }
@@ -84,26 +84,60 @@ fn background_control_keeps_focus_and_pointer() {
     }
     let (window, dense) = window.zip(dense).expect("Fixtures not visible");
 
-    let inspect = json!({"windowId":window,"action":"inspect"});
-    let first = client.data("background", inspect.clone());
+    // The fixture embeds a window of a second process, like WebView2 does.
+    let started = Instant::now();
+    let embedded = loop {
+        let list = client.inspect(json!({"windowId":window,"query":"Embedded"}));
+        if let Some(control) = controls(&list).first() {
+            break control["ref"].clone();
+        }
+        assert!(started.elapsed() < Duration::from_secs(15), "{list}");
+        sleep(Duration::from_millis(200));
+    };
+    let pressed = client.data(
+        "background",
+        json!({"windowId":window,"action":"invoke","ref":embedded}),
+    );
+    assert_eq!(
+        pressed["changes"],
+        json!([r#"- Button "Embedded""#, r#"+ Button "Embedded pressed""#])
+    );
+    assert_eq!(pressed["focusChanged"], false);
+
+    let everything = json!({"windowId":window});
+    let first = client.inspect(everything.clone());
     assert!(controls(&first).iter().all(|c| c["name"] != "Protected"));
 
     // Inspecting another window must not invalidate the refs above.
     let page = |query: &str, offset: u64, max: u64| {
-        json!({"windowId":dense,"action":"inspect","query":query,"roles":["Button"],
+        json!({"windowId":dense,"query":query,"roles":["Button"],
             "offset":offset,"maxControls":max})
     };
     let small = timed(&mut client, "Cold search", page("Page item", 250, 5));
     assert_eq!(controls(&small).len(), 5);
-    assert_eq!(small["matchedControls"], 260);
+    assert_eq!(
+        small["head"],
+        format!(
+            "Window {}: controls 251-255 of 260 matching (263 in total)",
+            dense.as_str().unwrap()
+        )
+    );
     let full = timed(&mut client, "Full page", page("Page item", 0, 250));
-    assert_eq!(full["nextOffset"], 250);
+    assert_eq!(full["notes"], json!(["More: repeat with offset=250"]));
     let last = timed(&mut client, "Last page", page("Page item", 250, 250));
     assert_eq!(controls(&last).len(), 10);
     let name = last["controls"][9]["name"].as_str().unwrap();
     let exact = timed(&mut client, "Exact search", page(name, 0, 250));
     assert_eq!(controls(&exact).len(), 1);
     assert_eq!(exact["controls"][0]["name"], name);
+
+    // A narrower search and one without results must not invalidate these refs either.
+    client.inspect(json!({"windowId":window,"query":"Option"}));
+    let none = client.inspect(json!({"windowId":window,"roles":["textbox"]}));
+    assert!(
+        none["notes"][0].as_str().unwrap().contains("Edit 1"),
+        "{none}"
+    );
 
     let diff = json!({"windowId":window,"query":"Option","diff":true});
     assert!(client.text("ui_tree", diff.clone()).contains("toggle=Off"));
@@ -125,6 +159,13 @@ fn background_control_keeps_focus_and_pointer() {
         let result = client.data("background", args);
         assert_eq!(result["verified"], true, "{result}");
         assert_eq!(result["dispatched"], true);
+        let expected = match action {
+            "setValue" => r#"+ Edit "Input" = "T3 ✓""#,
+            "toggle" => r#"+ CheckBox "Option" (toggle=On)"#,
+            _ => r#"+ Button "Passed""#,
+        };
+        let changes = result["changes"].as_array().unwrap();
+        assert!(changes.iter().any(|c| c == expected), "{result}");
         assert_eq!(result["focusChanged"], false, "{action} changed focus");
         assert_eq!(result["cursorChanged"], false, "{action} moved the pointer");
         if action == "setValue" {
@@ -160,6 +201,6 @@ fn background_control_keeps_focus_and_pointer() {
     assert_eq!(after["cursor"], before["cursor"]);
     let added = timed(&mut client, "Changed structure", page("New item", 0, 250));
     assert_eq!(controls(&added).len(), 1);
-    let last = client.data("background", inspect);
+    let last = client.inspect(everything);
     assert!(controls(&last).iter().any(|c| c["name"] == "Passed"));
 }

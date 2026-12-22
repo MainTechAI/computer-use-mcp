@@ -2,6 +2,7 @@ use crate::{
     driver::Driver,
     policy::Policy,
     server::{Session, message},
+    validate::Arguments,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
@@ -10,7 +11,7 @@ use std::io::{self, BufRead, Read, Write};
 pub struct Protocol<D> {
     session: Session<D>,
     tools: V,
-    validators: Vec<jsonschema::Validator>,
+    validators: Vec<Arguments>,
 }
 fn error(id: &V, code: i32, message: &str) -> V {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
@@ -47,6 +48,11 @@ pub(crate) fn recovery(message: &str) -> V {
         (
             "window_unavailable",
             "Use computer_windows list to choose a current window ID.",
+        )
+    } else if lower.contains("unsupported by this control") {
+        (
+            "unsupported_action",
+            "Use an action listed in brackets for this ref.",
         )
     } else if lower.contains("ref expired")
         || lower.contains("unknown ref")
@@ -92,8 +98,7 @@ impl<D: Driver> Protocol<D> {
                     v["additionalProperties"] = false.into();
                 }
             }
-            validators
-                .push(jsonschema::validator_for(&schema).map_err(|e| anyhow::anyhow!("{e}"))?);
+            validators.push(Arguments::new(schema)?);
         }
         Ok(Self {
             tools,
@@ -113,12 +118,8 @@ impl<D: Driver> Protocol<D> {
             .context("Unknown tool")?;
         let empty = json!({});
         let args = params.get("arguments").unwrap_or(&empty);
-        // Never echo a validator error verbatim, as it can contain typed text.
-        if let Err(e) = self.validators[i].validate(args) {
-            anyhow::bail!(
-                "Invalid {name} arguments at /arguments{}",
-                e.instance_path()
-            );
+        if let Some(problem) = self.validators[i].problem(args) {
+            anyhow::bail!("Invalid {name} arguments at {problem}");
         }
         self.session.call(name, args)
     }
@@ -142,9 +143,16 @@ impl<D: Driver> Protocol<D> {
             "ping" => json!({}),
             "tools/list" => json!({"tools":self.tools}),
             "tools/call" => self.call(params).unwrap_or_else(|e| {
-                let mut m = message(format!("Error: {e}"));
+                // Some clients show the agent only the text, so repeat the hint there.
+                let error = recovery(&e.to_string());
+                let (code, hint) = (error["code"].as_str(), error["hint"].as_str());
+                let mut m = message(format!(
+                    "Error: {e}\nRecovery ({}): {}",
+                    code.unwrap_or_default(),
+                    hint.unwrap_or_default()
+                ));
                 m["isError"] = true.into();
-                m["structuredContent"] = json!({"error":recovery(&e.to_string())});
+                m["structuredContent"] = json!({"error":error});
                 m
             }),
             _ => return Some(error(id, -32601, "Method not found")),

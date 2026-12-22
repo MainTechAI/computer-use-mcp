@@ -1,4 +1,5 @@
 //! A minimal MCP client for the built executable.
+pub mod inspect;
 use serde_json::{Value as V, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -67,6 +68,13 @@ impl Client {
         let text = result["content"][0]["text"].as_str().unwrap();
         assert_ne!(result["isError"], true, "{name}: {text}");
         text.into()
+    }
+
+    /// Inspect a window and parse the listing.
+    #[allow(dead_code)] // Not every test binary uses it.
+    pub fn inspect(&mut self, mut args: V) -> V {
+        args["action"] = "inspect".into();
+        inspect::parse(&self.text("background", args))
     }
 
     pub fn data(&mut self, name: &str, args: V) -> V {

@@ -1,6 +1,6 @@
 //! Synchronous Win32 reads. Keep mutations and UI Automation on the shared STA worker.
 mod capture;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
 use std::mem::size_of_val;
 use std::ptr::null_mut;
@@ -24,6 +24,7 @@ pub fn call(method: &str, p: &V) -> Option<Result<V>> {
         "getCursorPosition" => cursor(),
         "getActiveWindow" => Ok(active()),
         "listWindows" => windows(),
+        "hostedProcesses" => hosted_processes(p),
         "screenshot" => capture::screenshot(p),
         _ => return None,
     })
@@ -135,6 +136,37 @@ fn windows() -> Result<V> {
         "Window enumeration failed"
     );
     Ok(json!({"windows":list.items}))
+}
+
+unsafe extern "system" fn collect_owner(h: HWND, data: LPARAM) -> i32 {
+    // EnumChildWindows calls synchronously with a unique borrow of the vector.
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, &mut pid);
+        let pids = &mut *(data as *mut Vec<u32>);
+        if IsWindowVisible(h) != 0 && !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    1
+}
+
+/// Other processes that draw inside a window, such as WebView2 or a Store app
+/// inside its frame.
+fn hosted_processes(p: &V) -> Result<V> {
+    let window = &p["window"];
+    let root = window["id"]
+        .as_str()
+        .and_then(|s| s.parse::<isize>().ok())
+        .context("Invalid window id")? as HWND;
+    let mut pids: Vec<u32> = vec![];
+    unsafe { EnumChildWindows(root, Some(collect_owner), (&raw mut pids) as LPARAM) };
+    pids.retain(|pid| window["pid"] != *pid);
+    let list: Vec<V> = pids
+        .into_iter()
+        .map(|pid| json!({"pid":pid,"processName":process_name(pid)}))
+        .collect();
+    Ok(json!({"processes":list}))
 }
 
 unsafe extern "system" fn collect_display(

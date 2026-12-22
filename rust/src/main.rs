@@ -15,6 +15,7 @@ mod protocol;
 mod server;
 #[cfg(test)]
 mod tests;
+mod validate;
 #[cfg(windows)]
 mod windows;
 

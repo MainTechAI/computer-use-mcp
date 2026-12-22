@@ -88,6 +88,16 @@ impl Policy {
             w["title"].as_str().unwrap_or(""),
         )
     }
+    /// Content drawn by another process inside an allowed window needs no
+    /// allowlist entry of its own, but a blocked app stays blocked there.
+    pub fn hosted(&self, process: &str) -> Result<()> {
+        let name = process.to_lowercase();
+        ensure!(
+            !self.blocked.iter().any(|p| name.contains(p)),
+            "Blocked by app policy"
+        );
+        Ok(())
+    }
     pub fn check_names(&self, process: &str, title: &str) -> Result<()> {
         let (name, title) = (process.to_lowercase(), title.to_lowercase());
         let matches = |p: &String| name.contains(p) || title.contains(p);

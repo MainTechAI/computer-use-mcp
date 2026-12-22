@@ -1,4 +1,5 @@
 mod background;
+mod changes;
 mod input;
 mod inspect;
 
@@ -13,6 +14,8 @@ pub struct Session<D> {
     capture: V,
     capture_window: Option<V>,
     snapshots: std::collections::HashMap<String, background::Snapshot>,
+    ref_prefix: String,
+    ref_count: u64,
     trees: std::collections::VecDeque<(V, Vec<String>)>,
 }
 
@@ -83,6 +86,8 @@ impl<D: Driver> Session<D> {
             capture: V::Null,
             capture_window: None,
             snapshots: Default::default(),
+            ref_prefix: String::new(),
+            ref_count: 0,
             trees: Default::default(),
         }
     }
@@ -343,6 +348,9 @@ impl<D: Driver> Session<D> {
             extra[name.trim_start_matches("computer_")] = result.take();
             return self.screenshot(&p, extra, wait_target.as_ref());
         }
-        Ok(message(result.to_string()))
+        Ok(message(match result {
+            V::String(text) => text,
+            other => other.to_string(),
+        }))
     }
 }

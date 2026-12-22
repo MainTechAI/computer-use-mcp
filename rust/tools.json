@@ -864,7 +864,7 @@
   },
   {
     "name": "computer_background",
-    "description": "Inspect a window from computer_windows, then invoke a button, toggle, select, or replace a field's entire value by ref. Targets native controls without moving the pointer or requesting focus. Apps may raise their own windows. Use verify.untilText to check a postcondition without repeating an action. Inspect pages replace refs for that window only. Never use for credentials.",
+    "description": "Inspect a window from computer_windows, then invoke a button, toggle, select, or replace a field's entire value by ref. Works on native and embedded web content without moving the pointer or requesting focus. Apps may raise their own windows, and setValue on a web field can. inspect lists one control per line: ref role \"name\" = \"value\" [actions]. Actions return changes (- before, + after) and newWindows. Never use for credentials.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -883,7 +883,7 @@
           ]
         },
         "ref": {
-          "description": "Ref from the latest inspection of this window, valid for 60s. Up to 16 windows retained.",
+          "description": "Ref from an inspection of this window, valid for 60s. Later inspections keep earlier refs.",
           "type": "string",
           "minLength": 1
         },
@@ -904,13 +904,13 @@
           }
         },
         "offset": {
-          "description": "For inspect, pass nextOffset with the same filters to read the next page.",
+          "description": "For inspect, pass the offset from the More line with the same filters to read the next page.",
           "type": "integer",
           "minimum": 0,
           "maximum": 2500
         },
         "verify": {
-          "description": "Actions only. Match a visible enabled accessible name by substring, optionally check state or wait for disappearance in the same window (default 3000ms). A failed check returns observed, the state it found.",
+          "description": "Actions only, optional. Wait for a specific result when changes is not enough: a visible enabled accessible name by substring, optionally its state or its disappearance, in the same window (default 3000ms). A failed check returns observed, the state it found.",
           "type": "object",
           "properties": {
             "untilText": {

@@ -2,10 +2,63 @@ use super::*;
 use std::collections::HashMap;
 use std::time::Instant;
 
+const REF_LIFETIME: Duration = Duration::from_secs(60);
+const MAX_REFS: usize = 2500;
+
+struct Ref {
+    control: V,
+    expires: Instant,
+}
+
+/// Usable refs of one window. Later inspections add to them and a control that
+/// is seen again keeps its ref.
 pub(super) struct Snapshot {
     target: V,
-    expires: Instant,
-    refs: HashMap<String, V>,
+    refs: HashMap<String, Ref>,
+}
+
+fn same_target(a: &V, b: &V) -> bool {
+    same_window(a, b) && a["title"] == b["title"]
+}
+
+fn clip(text: &str) -> String {
+    match text.char_indices().nth(160) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.into(),
+    }
+}
+
+/// One control per line. JSON strings keep app text from forging a line.
+fn line(id: &str, c: &V) -> String {
+    let text = |k: &str| V::from(clip(c[k].as_str().unwrap_or_default()));
+    let mut out = format!(
+        "{id} {} {}",
+        c["role"].as_str().unwrap_or("control"),
+        text("name")
+    );
+    if c["value"].is_string() {
+        out += &format!(" = {}", text("value"));
+    }
+    let actions = c["actions"].as_array().into_iter().flatten();
+    let actions: Vec<&str> = actions.filter_map(V::as_str).collect();
+    out + &format!(" [{}]", actions.join(","))
+}
+
+fn matches_filter(c: &V, query: Option<&str>, roles: &[&str]) -> bool {
+    let role = c["role"].as_str().unwrap_or_default();
+    (roles.is_empty() || roles.iter().any(|r| r.eq_ignore_ascii_case(role)))
+        && query.is_none_or(|q| {
+            ["name", "role", "value"]
+                .iter()
+                .any(|k| contains_ci(&c[*k], q))
+        })
+}
+
+fn available_roles(response: &V, raw: &[V]) -> String {
+    match response["availableRoles"].as_object() {
+        Some(m) => inspect::tally(m.iter().map(|(k, n)| (k.as_str(), n.as_u64().unwrap_or(0)))),
+        None => inspect::tally(raw.iter().map(|c| (c["role"].as_str().unwrap_or("?"), 1))),
+    }
 }
 
 impl<D: Driver> Session<D> {
@@ -54,111 +107,12 @@ impl<D: Driver> Session<D> {
         let mut p = json!({"window":target,"action":op});
         if op == "inspect" {
             ensure!(a["ref"].is_null(), "Inspect without a ref");
-            self.snapshots
-                .retain(|id, s| id != window_id && Instant::now() < s.expires);
             for k in ["query", "roles", "maxControls", "offset"] {
                 if let Some(v) = a.get(k) {
                     p[k] = v.clone();
                 }
             }
-            let response = self.driver.call("background", &p)?;
-            let prefix = getrandom::u64().map_err(|_| anyhow::anyhow!("No system randomness"))?;
-            let query = non_empty(&a["query"]).map(str::to_lowercase);
-            let roles: Option<Vec<String>> = a["roles"].as_array().and_then(|arr| {
-                let list: Vec<String> = arr
-                    .iter()
-                    .filter_map(|v| v.as_str().map(str::trim))
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_lowercase)
-                    .collect();
-                (!list.is_empty()).then_some(list)
-            });
-            let max_controls = a["maxControls"].as_u64().unwrap_or(250) as usize;
-            let offset = a["offset"].as_u64().unwrap_or_default() as usize;
-            let native_page = response["matchedControls"].is_u64();
-            let raw_controls = response["controls"].as_array();
-            let total_controls = response["totalControls"]
-                .as_u64()
-                .unwrap_or_else(|| raw_controls.map(Vec::len).unwrap_or_default() as u64);
-            let filtered = query.is_some() || roles.is_some();
-            let matched: Vec<&V> = raw_controls
-                .into_iter()
-                .flatten()
-                .filter(|c| {
-                    if native_page {
-                        return true;
-                    }
-                    let role_ok = roles.as_ref().is_none_or(|wanted| {
-                        let role = c["role"].as_str().unwrap_or_default().to_lowercase();
-                        wanted.iter().any(|r| r == &role)
-                    });
-                    let query_ok = query.as_ref().is_none_or(|q| {
-                        ["name", "role", "value"].iter().any(|k| {
-                            c[*k]
-                                .as_str()
-                                .is_some_and(|s| s.to_lowercase().contains(q.as_str()))
-                        })
-                    });
-                    role_ok && query_ok
-                })
-                .collect();
-            let matched_count = response["matchedControls"]
-                .as_u64()
-                .map_or(matched.len(), |n| n as usize);
-            let capped = matched_count > offset + max_controls;
-            let skip = if native_page { 0 } else { offset };
-            let mut refs = HashMap::new();
-            let mut items = vec![];
-            for (i, c) in matched
-                .into_iter()
-                .skip(skip)
-                .take(max_controls)
-                .enumerate()
-            {
-                let id = format!("{prefix:016x}-{}", i + 1);
-                let mut public =
-                    json!({"ref":id,"name":c["name"],"role":c["role"],"actions":c["actions"]});
-                if c["value"].is_string() {
-                    public["value"] = c["value"].clone();
-                }
-                items.push(public);
-                refs.insert(id, c.clone());
-            }
-            let mut out = json!({
-                "windowId": target["id"],
-                "controls": items,
-                "truncated": response["truncated"] == true || capped
-            });
-            if filtered || capped || offset > 0 {
-                out["totalControls"] = total_controls.into();
-            }
-            if capped || offset > 0 {
-                out["matchedControls"] = matched_count.into();
-            }
-            if capped {
-                out["nextOffset"] = (offset + max_controls).into();
-            }
-            if response["truncated"] == true {
-                out["scanTruncated"] = true.into();
-            }
-            if self.snapshots.len() >= 16
-                && let Some(id) = self
-                    .snapshots
-                    .iter()
-                    .min_by_key(|(_, s)| s.expires)
-                    .map(|(id, _)| id.clone())
-            {
-                self.snapshots.remove(&id);
-            }
-            self.snapshots.insert(
-                window_id.to_owned(),
-                Snapshot {
-                    target,
-                    refs,
-                    expires: Instant::now() + Duration::from_secs(60),
-                },
-            );
-            return Ok(out);
+            return self.inspect(target, &p);
         }
 
         let id = required(a, "ref")?;
@@ -166,33 +120,34 @@ impl<D: Driver> Session<D> {
             "No active background inspection. Call computer_background with action=\"inspect\" first.",
         )?;
         ensure!(
-            Instant::now() < snap.expires,
-            "Background ref expired (refs are valid for 60 seconds). Inspect this window again."
-        );
-        ensure!(
-            ["id", "pid", "processName", "title"]
-                .iter()
-                .all(|k| snap.target[*k] == target[*k]),
+            same_target(&snap.target, &target),
             "Target window changed since the last inspection (or ref belongs to a different window). Inspect this window again."
         );
-        let control = snap.refs.get(id).with_context(|| {
+        let known = snap.refs.get(id).with_context(|| {
             format!("Unknown ref '{id}' for this window. Inspect this window again.")
         })?;
+        ensure!(
+            Instant::now() < known.expires,
+            "Background ref expired (refs are valid for 60 seconds). Inspect this window again."
+        );
+        let control = &known.control;
         ensure!(
             control["actions"]
                 .as_array()
                 .is_some_and(|v| v.contains(&a["action"])),
-            "Action unsupported by this control"
+            "Action '{op}' unsupported by this control"
         );
         p["key"] = control["key"].clone();
         if op == "setValue" {
             p["text"] = a["text"].clone();
         }
+        p["hosted"] = self.hosted(&target)?;
         let before = self.read("getActiveWindow")?;
         let cursor = self.check_cursor()?;
         if self.policy.dry {
             return Ok(json!({"windowId":target["id"],"ref":id,"action":op,"dryRun":true}));
         }
+        let view = self.view(&target);
         self.driver.call("background", &p)?;
         // The user may be working. Never undo focus or pointer changes.
         let focus = self
@@ -223,6 +178,147 @@ impl<D: Driver> Session<D> {
                 }
             }
         }
+        self.report_changes(&target, view, &mut result);
         Ok(result)
+    }
+
+    /// IDs of other processes that draw inside this window. Fails for a blocked app.
+    pub(super) fn hosted(&mut self, target: &V) -> Result<V> {
+        let reply = self
+            .driver
+            .call("hostedProcesses", &json!({"window":target}))?;
+        let list = reply["processes"].as_array().into_iter().flatten();
+        list.map(|p| {
+            self.policy
+                .hosted(p["processName"].as_str().unwrap_or_default())?;
+            Ok(p["pid"].clone())
+        })
+        .collect()
+    }
+
+    fn new_ref(&mut self) -> Result<String> {
+        if self.ref_prefix.is_empty() {
+            // Refs from an earlier server process must not name a control of this one.
+            let seed = getrandom::u64().map_err(|_| anyhow::anyhow!("No system randomness"))?;
+            let letter = |n: u64| char::from(b'a' + (n % 26) as u8);
+            self.ref_prefix = [seed, seed / 26, seed / 676].map(letter).iter().collect();
+        }
+        self.ref_count += 1;
+        Ok(format!("{}{}", self.ref_prefix, self.ref_count))
+    }
+
+    fn inspect(&mut self, target: V, p: &V) -> Result<V> {
+        let mut p = p.clone();
+        p["hosted"] = self.hosted(&target)?;
+        let response = self.driver.call("background", &p)?;
+        let query = non_empty(&p["query"]);
+        let roles: Vec<&str> = p["roles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(non_empty)
+            .collect();
+        let limit = p["maxControls"].as_u64().unwrap_or(250) as usize;
+        let offset = p["offset"].as_u64().unwrap_or_default() as usize;
+        let count = |k: &str| response[k].as_u64().map(|n| n as usize);
+        let raw = response["controls"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        // Helpers filter and page themselves and report how many controls matched.
+        let page: Vec<&V> = match count("matchedControls") {
+            Some(_) => raw.iter().take(limit).collect(),
+            None => raw
+                .iter()
+                .filter(|c| matches_filter(c, query, &roles))
+                .collect(),
+        };
+        let matched = count("matchedControls").unwrap_or(page.len());
+        let total = count("totalControls").unwrap_or(raw.len());
+        let skip = if count("matchedControls").is_some() {
+            0
+        } else {
+            offset
+        };
+        let page: Vec<&V> = page.into_iter().skip(skip).take(limit).collect();
+
+        let window_id = target["id"].as_str().unwrap_or_default().to_owned();
+        let now = Instant::now();
+        let mut refs = self
+            .snapshots
+            .remove(&window_id)
+            .filter(|s| same_target(&s.target, &target))
+            .map(|s| s.refs)
+            .unwrap_or_default();
+        let known: HashMap<String, String> = refs
+            .iter()
+            .filter_map(|(id, r)| Some((r.control["key"].as_str()?.to_owned(), id.clone())))
+            .collect();
+        refs.retain(|_, r| now < r.expires);
+        if refs.len() + page.len() > MAX_REFS {
+            refs.clear();
+        }
+        let mut lines = vec![];
+        for c in &page {
+            let id = match c["key"].as_str().and_then(|k| known.get(k)) {
+                Some(id) => id.clone(),
+                None => self.new_ref()?,
+            };
+            lines.push(line(&id, c));
+            refs.insert(
+                id,
+                Ref {
+                    control: (*c).clone(),
+                    expires: now + REF_LIFETIME,
+                },
+            );
+        }
+        self.snapshots
+            .retain(|_, s| s.refs.values().any(|r| now < r.expires));
+        if self.snapshots.len() >= 16 {
+            let newest = |s: &Snapshot| s.refs.values().map(|r| r.expires).max();
+            let oldest = self.snapshots.iter().min_by_key(|(_, s)| newest(s));
+            if let Some(id) = oldest.map(|(id, _)| id.clone()) {
+                self.snapshots.remove(&id);
+            }
+        }
+
+        let mut out = format!("Window {window_id}: ");
+        let filtered = query.is_some() || !roles.is_empty();
+        out += &if page.len() < matched {
+            let end = offset + page.len();
+            let of = if filtered { " matching" } else { "" };
+            format!("controls {}-{end} of {matched}{of}", (offset + 1).min(end))
+        } else if filtered {
+            format!("{matched} matching controls")
+        } else {
+            format!("{matched} controls")
+        };
+        if filtered {
+            out += &format!(" ({total} in total)");
+        }
+        for l in &lines {
+            out += "\n";
+            out += l;
+        }
+        if offset + page.len() < matched && !page.is_empty() {
+            out += &format!("\nMore: repeat with offset={}", offset + page.len());
+        }
+        if matched == 0 {
+            out += &if total == 0 {
+                "\nNothing here can be operated by ref. Read the window with computer_ui_tree or computer_screenshot.".into()
+            } else {
+                format!("\nAvailable roles: {}", available_roles(&response, raw))
+            };
+        }
+        if let Some(n) = count("skippedControls").filter(|n| *n > 0) {
+            out += &format!(
+                "\nSkipped {n} controls owned by another process. computer_ui_tree can read them."
+            );
+        }
+        if response["truncated"] == true {
+            out += "\nIncomplete scan: the window is still loading or too large, so controls may be missing.";
+        }
+        self.snapshots.insert(window_id, Snapshot { target, refs });
+        Ok(out.into())
     }
 }

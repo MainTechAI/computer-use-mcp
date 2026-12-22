@@ -19,6 +19,7 @@ pub fn call(method: &str, p: &V) -> Result<V> {
         "windowAtPoint" => Ok(json!({"id":window_at(&windows()?, p)})),
         "screenshot" => screenshot(p),
         "getUiTree" => tree(p),
+        "hostedProcesses" => Ok(json!({"processes":[]})),
         "background" => {
             require_x11()?;
             ensure!(

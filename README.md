@@ -145,19 +145,34 @@ Use `computer_windows` with `action: "list"` to get the exact ID of a visible, n
 
 ```jsonl
 {"windowId":"12345","action":"inspect"}
-{"windowId":"12345","action":"setValue","ref":"83ac102f-1","text":"Meeting notes"}
-{"windowId":"12345","action":"invoke","ref":"83ac102f-2"}
-{"windowId":"12345","action":"inspect"}
+{"windowId":"12345","action":"setValue","ref":"kqd1","text":"Meeting notes"}
+{"windowId":"12345","action":"invoke","ref":"kqd2"}
 ```
 
-`setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire after 60 seconds or the next inspection of that window, including a new page. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
+`inspect` returns one line per control: ref, role, name, value and the actions it accepts.
 
-To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. Pass `nextOffset` back as `offset` with the same filters and page size. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. `scanTruncated: true` means the scan is incomplete, either because it reached the 2,500-node limit or because web content was still loading. Chromium and Electron apps build their accessibility tree only once something reads the window, so on Windows the first scan can wait up to two seconds for page content. Counts cover only the scanned controls.
+```text
+Window 12345: 2 controls
+kqd1 Edit "Title" = "" [setValue]
+kqd2 Button "Save" [invoke]
+```
 
-To verify an action, include a condition in the same request.
+An action reports what it changed in the window, so another inspection is often unnecessary. The server waits for the first change and up to about 0.6 seconds for the window to settle, plus the time needed to read it.
 
 ```json
-{"windowId":"12345","action":"invoke","ref":"83ac102f-2","verify":{"untilText":"Saved","timeoutMs":3000}}
+{"windowId":"12345","ref":"kqd2","action":"invoke","dispatched":true,"changes":["- Text \"Not saved\"","+ Text \"Saved\""],"focusChanged":false,"cursorChanged":false}
+```
+
+`changes` holds up to 20 lines and `moreChanges` counts the rest. `changesIncomplete` marks windows too large to compare fully. `newWindows` lists windows that opened meanwhile, such as a dialog, and can include ones from other apps. `changesError` means the window could not be read afterwards, for example because it closed. An empty list means nothing visible changed yet.
+
+`setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire 60 seconds after the last inspection that listed the control. Further inspections, pages and narrower searches keep earlier refs, and a control that is listed again keeps its ref. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
+
+To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. If there are more matches, the last line gives the `offset` for the next page. Use it with the same filters and page size. A search without matches lists the roles the window does have. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. A line starting with `Incomplete scan` means controls may be missing, either because it reached the 2,500-node limit or because web content was still loading. Chromium and Electron apps build their accessibility tree only once something reads the window, so on Windows the first scan can wait up to two seconds for page content. Counts cover only the scanned controls. Controls drawn by another process inside the window are included on Windows, such as WebView2 pages and Store apps, unless that process is on the blocklist.
+
+To wait for a specific or slower result, include a condition in the same request.
+
+```json
+{"windowId":"12345","action":"invoke","ref":"kqd2","verify":{"untilText":"Saved","timeoutMs":3000}}
 ```
 
 Use the same conditions inside `verify` or directly on `computer_wait`. The `untilText` selector matches part of an accessible name, ignoring case. Pick a distinctive name. The selector and state checks must match the same visible, enabled control. Password controls are excluded.
@@ -246,4 +261,4 @@ Window image coordinates are valid only for the captured window and bounds. If t
 
 For repeated observations use `computer_ui_tree({ windowId: "12345", diff: true })`. The first call returns a full tree. Subsequent calls show added and removed lines, with changes represented as a removal and an addition. The session keeps eight complete snapshots keyed by window, filters and coordinate mapping. Truncated results reset the baseline. Accessible names and roles depend on the platform and app. macOS and X11 require the same dependencies as background control.
 
-On tool errors, read `structuredContent.error.code` and `hint` alongside the text. For example, `stale_ref` calls for another inspection, `stale_capture` for a new screenshot and `window_occluded` for background controls. Respect `policy_denied` and never automatically replay an action after a failure.
+Tool errors end with a `Recovery` line holding a code and a hint, also available as `structuredContent.error`. Invalid arguments name the allowed range, values or fields. For example, `stale_ref` calls for another inspection, `stale_capture` for a new screenshot and `window_occluded` for background controls. Respect `policy_denied` and never automatically replay an action after a failure.

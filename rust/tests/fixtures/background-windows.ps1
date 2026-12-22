@@ -1,5 +1,31 @@
+param([long]$EmbedIn)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
+if ($EmbedIn) {
+    # Second process: draw a button inside the window of the first one.
+    Add-Type -Namespace Fixture -Name Native -MemberDefinition @'
+[DllImport("user32.dll")] public static extern System.IntPtr SetParent(System.IntPtr child, System.IntPtr parent);
+[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int command);
+'@
+    $guest = New-Object System.Windows.Forms.Form
+    $guest.TopLevel = $false
+    $guest.FormBorderStyle = 'None'
+    $guest.SetBounds(130, 0, 110, 40)
+    $button = New-Object System.Windows.Forms.Button
+    $button.Text = 'Embedded'
+    $button.Width = 100
+    $button.Add_Click({ $button.Text = 'Embedded pressed' })
+    $guest.Controls.Add($button)
+    [void][Fixture.Native]::SetParent($guest.Handle, [IntPtr]$EmbedIn)
+    $guest.Visible = $true
+    [void][Fixture.Native]::ShowWindow($guest.Handle, 4)
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 45000
+    $timer.Add_Tick({ [System.Windows.Forms.Application]::Exit() })
+    $timer.Start()
+    [System.Windows.Forms.Application]::Run()
+    exit
+}
 Add-Type -TypeDefinition @'
 using System.Windows.Forms;
 public class BackgroundFixture : Form {
@@ -48,7 +74,11 @@ public class DenseFixture : Form {
 '@ -ReferencedAssemblies System.Windows.Forms,System.Drawing
 $form = New-Object BackgroundFixture
 $dense = New-Object DenseFixture
-$form.Add_Shown({ $dense.Show() })
+$form.Add_Shown({
+    $dense.Show()
+    $arguments = "-NoProfile -STA -ExecutionPolicy Bypass -File `"$PSCommandPath`" -EmbedIn $($form.Handle)"
+    $script:guest = Start-Process powershell.exe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+})
 # Change another window between inspections without invalidating its refs.
 $form.Controls['Input'].Add_TextChanged({ $dense.Controls[259].Text = "Updated item" })
 $form.Controls['Apply'].Add_Click({
