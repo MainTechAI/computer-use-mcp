@@ -1,6 +1,7 @@
 [
   {
     "name": "computer_status",
+    "annotations": {"readOnlyHint": true},
     "description": "Inspect desktop displays, DPI scale factors, virtual desktop bounds, current mouse cursor position, active window, OS permissions, and active safety policy.",
     "inputSchema": {
       "type": "object",
@@ -13,6 +14,7 @@
   },
   {
     "name": "computer_screenshot",
+    "annotations": {"readOnlyHint": true},
     "description": "Capture a screenshot of a display, all displays, or a specific window. Returns exact image-to-screen coordinate mapping metadata plus the image. Image input checks the captured window at the target point. Use computer_background for covered controls.",
     "inputSchema": {
       "type": "object",
@@ -86,6 +88,7 @@
   },
   {
     "name": "computer_zoom",
+    "annotations": {"readOnlyHint": true},
     "description": "Crop and capture a bounding box [x1, y1, x2, y2] at full native resolution (default PNG) to inspect tiny UI text, icons, or dense controls. Updates the active coordinate space to the zoomed region.",
     "inputSchema": {
       "type": "object",
@@ -726,6 +729,7 @@
   },
   {
     "name": "computer_ui_tree",
+    "annotations": {"readOnlyHint": true},
     "description": "Inspect the native OS accessibility / UI Automation tree of the active or specified window. Returns roles, labels, screen centers and image coordinates when the capture matches. Use diff for repeated reads. Password field values are automatically redacted.",
     "inputSchema": {
       "type": "object",
@@ -809,6 +813,7 @@
   },
   {
     "name": "computer_wait",
+    "annotations": {"readOnlyHint": true},
     "description": "Wait a fixed delay or for a visible enabled accessible name. Targets windowId, then the last captured window, otherwise the foreground. Keeps the target for the closing screenshot. A timeout returns observed, the state it found.",
     "inputSchema": {
       "type": "object",

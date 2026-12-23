@@ -6,15 +6,20 @@ use capture::MemoryBitmap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-const GLIDE: Duration = Duration::from_millis(220);
+const GLIDE: Duration = Duration::from_millis(150);
 const LINGER: Duration = Duration::from_secs(5);
 /// The picture holds this many pixels per logical pixel.
-const DETAIL: f64 = 5.5;
+const DETAIL: f64 = 6.8;
 /// The tip of the arrow, in logical pixels.
 const TIP: f64 = 36.0 / DETAIL;
 
 enum Command {
-    Show { target: isize, x: i32, y: i32 },
+    Show {
+        target: isize,
+        x: i32,
+        y: i32,
+        arrived: Sender<()>,
+    },
     Hide(Sender<()>),
 }
 
@@ -28,12 +33,21 @@ impl AgentCursor {
         Self(commands)
     }
 
-    /// Move to a point on the physical desktop inside the target window.
+    /// Move to a point on the physical desktop inside the target window and
+    /// return once the cursor is there.
     pub fn show(&self, window: &V, point: &V) {
         let target = window["id"].as_str().and_then(|s| s.parse().ok());
         let axis = |k: &str| point[k].as_i64().map(|n| n as i32);
         if let (Some(target), Some(x), Some(y)) = (target, axis("x"), axis("y")) {
-            let _ = self.0.send(Command::Show { target, x, y });
+            let (arrived, wait) = channel();
+            let _ = self.0.send(Command::Show {
+                target,
+                x,
+                y,
+                arrived,
+            });
+            // Also returns when the cursor could not be shown.
+            let _ = wait.recv_timeout(GLIDE * 2);
         }
     }
 
@@ -56,7 +70,12 @@ fn run(commands: &Receiver<Command>) {
             None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match next {
-            Ok(Command::Show { target, x, y }) => {
+            Ok(Command::Show {
+                target,
+                x,
+                y,
+                arrived,
+            }) => {
                 let target = target as HWND;
                 if let Some(origin) = origin(target) {
                     let offset = POINT {
@@ -64,7 +83,7 @@ fn run(commands: &Receiver<Command>) {
                         y: y - origin.y,
                     };
                     match &mut shown {
-                        Some(s) => s.aim(target, offset),
+                        Some(s) => s.aim(target, offset, arrived),
                         None => shown = Shown::new(target, offset, POINT { x, y }),
                     }
                 }
@@ -103,6 +122,8 @@ struct Shown {
     from: POINT,
     at: POINT,
     since: Instant,
+    /// Dropped on arrival, which releases the waiting action.
+    arrived: Option<Sender<()>>,
 }
 
 impl Drop for Shown {
@@ -139,10 +160,12 @@ impl Shown {
             from: at,
             at,
             since: Instant::now(),
+            arrived: None,
         })
     }
 
-    fn aim(&mut self, target: HWND, offset: POINT) {
+    fn aim(&mut self, target: HWND, offset: POINT, arrived: Sender<()>) {
+        self.arrived = Some(arrived);
         self.target = target;
         self.offset = offset;
         self.from = self.at;
@@ -179,6 +202,9 @@ impl Shown {
             self.scale = scale;
         }
         self.place();
+        if elapsed >= GLIDE {
+            self.arrived = None;
+        }
         true
     }
 
@@ -322,9 +348,9 @@ mod tests {
                 let i = ((y * scale) as usize * p.width + (x * scale) as usize) * 4;
                 &p.pixels[i..i + 4]
             };
-            assert_eq!(at(83.0, 0.0)[3], 0);
+            assert_eq!(at(67.0, 0.0)[3], 0);
             // Yellow inside the arrow, right below the tip.
-            assert_eq!(at(12.0, 12.5), [0x40, 0xc9, 0xff, 0xff]);
+            assert_eq!(at(9.7, 10.2), [0x40, 0xc9, 0xff, 0xff]);
         }
     }
 }

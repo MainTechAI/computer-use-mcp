@@ -24,13 +24,13 @@ use driver::{Desktop, Driver};
 use serde_json::json;
 
 const HELP: &str = "\
-desktop-control: native desktop control over MCP for T3 Code
+desktop-control: native desktop control for any MCP client
 
 Usage:
   desktop-control                         Serve MCP over stdin and stdout
   desktop-control --probe                 Print a desktop summary
   desktop-control --check                 Also take a small screenshot and check the native worker
-  desktop-control --print-t3-config       Print a T3 Code registration
+  desktop-control --print-config          Print a registration for JSON based MCP clients
   desktop-control --install-agent-docs    Install instructions and the skill for Claude, Codex and Antigravity
   desktop-control --uninstall-agent-docs  Remove only the managed instructions and skill
   desktop-control --version
@@ -58,7 +58,7 @@ fn main() -> Result<()> {
     match command.as_str() {
         "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
         "--help" | "-h" => println!("{HELP}"),
-        "--print-t3-config" => {
+        "--print-config" | "--print-t3-config" => {
             let config = json!({"mcpServers":{"desktop-control":{
                 "command":std::env::current_exe()?,"args":[],
                 "env":{"COMPUTER_USE_FAILSAFE_CORNER":"true","COMPUTER_USE_MAX_WIDTH":"1280"}

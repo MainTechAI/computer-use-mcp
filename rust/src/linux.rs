@@ -8,7 +8,10 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value as V, json};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const HELPER: &str = "native/linux/background.py";
+const HELPER: (&str, &str) = (
+    "background.py",
+    include_str!("../../native/linux/background.py"),
+);
 
 pub fn call(method: &str, p: &V) -> Result<V> {
     match method {

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde_json::Value as V;
-use std::path::PathBuf;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 
 pub trait Driver {
     fn prepare(&mut self) -> Result<()> {
@@ -11,16 +12,70 @@ pub trait Driver {
     fn call(&mut self, method: &str, params: &V) -> Result<V>;
 }
 
-/// The trusted checkout that holds the scripts in `native/`. Resolve it relative
-/// to the build output, never the MCP client's working directory. A copied binary
-/// needs an explicit path.
-pub fn repo_root() -> Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    std::env::var_os("DESKTOP_CONTROL_REPO")
-        .map(PathBuf::from)
-        .or_else(|| exe.ancestors().nth(4).map(PathBuf::from))
-        .filter(|p| p.is_absolute() && p.join("rust/Cargo.toml").is_file())
-        .context("Set DESKTOP_CONTROL_REPO to the absolute path of this checkout")
+fn cache_dir() -> Result<PathBuf> {
+    let env = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let home = || std::env::home_dir().context("No home folder");
+    let base = if cfg!(windows) {
+        env("LOCALAPPDATA").map_or_else(|| Ok(home()?.join("AppData/Local")), anyhow::Ok)?
+    } else if cfg!(target_os = "macos") {
+        home()?.join("Library/Caches")
+    } else {
+        env("XDG_CACHE_HOME").map_or_else(|| Ok(home()?.join(".cache")), anyhow::Ok)?
+    };
+    Ok(base.join("desktop-control"))
+}
+
+/// The helper scripts are part of the executable. Interpreters need a file, so
+/// keep a copy in the user's own cache folder and check it before each use.
+pub fn script(name: &str, source: &str) -> Result<PathBuf> {
+    script_in(&cache_dir()?, name, source)
+}
+
+fn script_in(dir: &Path, name: &str, source: &str) -> Result<PathBuf> {
+    // Versions that run side by side must not replace each other's scripts.
+    let mut hash = DefaultHasher::new();
+    source.hash(&mut hash);
+    let path = dir.join(format!("{:016x}-{name}", hash.finish()));
+    if std::fs::read(&path).is_ok_and(|found| found == source.as_bytes()) {
+        return Ok(path);
+    }
+    let context = || format!("Could not write a helper script to {}", dir.display());
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir).with_context(context)?;
+    let id = getrandom::u64().map_err(|_| anyhow::anyhow!("No system randomness"))?;
+    let partial = dir.join(format!("{id:016x}.tmp"));
+    let written = std::fs::write(&partial, source).and_then(|()| std::fs::rename(&partial, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written.with_context(context)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_scripts_once_and_repairs_changed_ones() {
+        let id = getrandom::u64().unwrap();
+        let dir = std::env::temp_dir().join(format!("desktop-control-scripts-{id:016x}"));
+        let path = script_in(&dir, "a.py", "one").unwrap();
+        assert_eq!(script_in(&dir, "a.py", "one").unwrap(), path);
+        std::fs::write(&path, "tampered").unwrap();
+        assert_eq!(script_in(&dir, "a.py", "one").unwrap(), path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+        assert_ne!(script_in(&dir, "a.py", "two").unwrap(), path);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(not(windows))]
@@ -51,6 +106,8 @@ mod worker {
     use std::process::{Child, ChildStdin, Command, Stdio};
     use std::sync::mpsc::{self, Receiver};
     use std::time::Duration;
+
+    const WORKER: &str = include_str!("../../native/windows/worker.ps1");
 
     // Desktop state (including UIA object identity) belongs to one MCP session.
     // A broken worker is discarded. Never retry a potentially mutating operation.
@@ -130,7 +187,7 @@ mod worker {
                     "Bypass",
                     "-File",
                 ])
-                .arg(repo_root()?.join("native/windows/worker.ps1"))
+                .arg(script("worker.ps1", WORKER)?)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()

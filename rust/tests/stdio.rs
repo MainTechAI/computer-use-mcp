@@ -19,7 +19,7 @@ fn negotiates_lists_tools_and_validates_arguments() {
 
 #[test]
 fn prints_a_registration_for_this_binary() {
-    let out = Command::new(BIN).arg("--print-t3-config").output().unwrap();
+    let out = Command::new(BIN).arg("--print-config").output().unwrap();
     let config: V = serde_json::from_slice(&out.stdout).unwrap();
     let server = &config["mcpServers"]["desktop-control"];
     let command = std::fs::canonicalize(server["command"].as_str().unwrap()).unwrap();

@@ -8,6 +8,13 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
 use std::io::{self, BufRead, Read, Write};
 
+/// Sent to every client on connection, so agents need no extra setup.
+const INSTRUCTIONS: &str = "\
+See and operate native desktop apps on this computer. Prefer dedicated browser or mobile tools when the client has them.
+To act in one window while the user keeps working: computer_windows list, computer_background inspect, then act by ref and read changes.
+Otherwise take a computer_screenshot and pass its (x, y) coordinates to computer_mouse or computer_batch. This moves the user's own pointer, so ask before switching to it from background control.
+Never enter credentials. Confirm with the user before purchases, sending messages, deleting data or changing security settings. Check the current state before repeating an action that failed.";
+
 pub struct Protocol<D> {
     session: Session<D>,
     tools: V,
@@ -138,7 +145,8 @@ impl<D: Driver> Protocol<D> {
                     .filter(|v| matches!(*v, "2024-11-05" | "2025-03-26" | "2025-06-18"))
                     .unwrap_or("2025-11-25");
                 json!({"protocolVersion":version,"capabilities":{"tools":{}},
-                    "serverInfo":{"name":"desktop-control","version":env!("CARGO_PKG_VERSION")}})
+                    "serverInfo":{"name":"desktop-control","version":env!("CARGO_PKG_VERSION")},
+                    "instructions":INSTRUCTIONS})
             }
             "ping" => json!({}),
             "tools/list" => json!({"tools":self.tools}),

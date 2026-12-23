@@ -2,7 +2,7 @@
 name: computer-use
 description: >-
   Native desktop mouse, keyboard, screenshot, zoom, window, clipboard, and UI Automation control
-  through the local desktop-control MCP server configured in T3 Code. Use when a task requires
+  through the local desktop-control MCP server. Use when a task requires
   seeing or operating native desktop applications on Windows, macOS, or Linux.
 ---
 
@@ -10,7 +10,7 @@ description: >-
 
 Use the local **`desktop-control`** MCP server to inspect and control native desktop apps on this machine.
 
-> Prefer T3 Code's `preview_*` tools for web pages inside T3 and `device_*` tools for mobile simulators/emulators unless the user asks to control a native desktop browser or desktop app directly.
+> Prefer dedicated browser and mobile simulator tools when you have them (`preview_*` and `device_*` in T3 Code) unless the user asks to control a native desktop browser or desktop app directly.
 
 ## Available Tools
 
