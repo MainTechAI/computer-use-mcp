@@ -209,6 +209,25 @@ fn background_control_keeps_focus_and_pointer() {
             );
         }
     }
+    // An open list belongs to the desktop. Reading must not continue into other windows.
+    let sizes = controls(&first)
+        .iter()
+        .find(|c| c["name"] == "Sizes")
+        .unwrap();
+    let toggle_list = json!({"windowId":window,"action":"invoke","ref":sizes["ref"]});
+    client.tool("background", toggle_list.clone());
+    sleep(Duration::from_millis(300));
+    let tree = client.text(
+        "ui_tree",
+        json!({"windowId":window,"maxDepth":4,"maxElements":100}),
+    );
+    client.tool("background", toggle_list);
+    // Do not print the tree: a failure would contain text from the user's windows.
+    assert!(tree.contains("Large"), "The list did not open");
+    assert!(
+        !tree.contains("MCP pagination fixture") && !tree.contains("Page item"),
+        "Read past the open list into another window"
+    );
     let waited = client.data(
         "wait",
         json!({"windowId":window,"untilText":"Passed","ms":2000,"screenshotAfter":false}),

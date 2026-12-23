@@ -1,5 +1,9 @@
 param([long]$EmbedIn)
 $ErrorActionPreference = 'Stop'
+# PowerShell runs WinForms in its oldest accessibility mode. Current apps do not.
+foreach ($version in '', '.2', '.3') {
+    [AppContext]::SetSwitch("Switch.UseLegacyAccessibilityFeatures$version", $false)
+}
 Add-Type -AssemblyName System.Windows.Forms
 if ($EmbedIn) {
     # Second process: draw a button inside the window of the first one.
@@ -44,7 +48,11 @@ public class BackgroundFixture : Form {
         var button = new Button { Name = "Apply", Text = "Apply", Top = 40 };
         var check = new CheckBox { Text = "Option", Top = 70 };
         var password = new TextBox { AccessibleName = "Protected", UseSystemPasswordChar = true, Top = 100 };
-        Controls.AddRange(new Control[] { input, button, check, password });
+        var size = new ComboBox { Name = "Size", Left = 130, Top = 60, Width = 100, DropDownStyle = ComboBoxStyle.DropDownList };
+        size.Items.AddRange(new object[] { "Small", "Large" });
+        var list = new Button { Text = "Sizes", Left = 130, Top = 90 };
+        list.Click += (s,e) => size.DroppedDown = !size.DroppedDown;
+        Controls.AddRange(new Control[] { input, button, check, password, size, list });
         Activated += (s,e) => ActivatedDuringTest = true;
         button.Click += (s,e) => button.Text = ActivatedDuringTest ? "Activated" :
             (check.Checked && input.Text == "T3 \u2713" ? "Passed" : "Failed");

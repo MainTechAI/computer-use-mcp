@@ -1208,7 +1208,7 @@ public static class T3ComputerUseNative
 
                 if (depth < depthLimit || requireComplete)
                 {
-                    var children = depth == 0 ? DirectChildren(el, hWnd, rootPid) : WalkChildren(el);
+                    var children = depth == 0 ? DirectChildren(el, hWnd, rootPid) : WalkChildren(el, hWnd);
                     foreach (var child in children)
                     {
                         if (depth >= depthLimit || visited + queue.Count >= maxVisited) { truncated = true; break; }
@@ -1275,12 +1275,29 @@ public static class T3ComputerUseNative
             FindWindowExW(new IntPtr(el.Handle), IntPtr.Zero, null, null) == IntPtr.Zero;
     }
 
-    private static IEnumerable<Control> WalkChildren(Control parent)
+    // The list of an open dropdown is a child of the desktop, so the walker can
+    // continue from it into the taskbar and other apps.
+    private static bool InWindow(Control el, IntPtr hwnd)
+    {
+        if (el.Handle == 0) return true;
+        var own = new IntPtr(el.Handle);
+        if (own == hwnd) return false;
+        if (GetAncestor(own, 2 /* GA_ROOT */) == hwnd || GetAncestor(own, 3 /* GA_ROOTOWNER */) == hwnd) return true;
+        uint pid;
+        GetWindowThreadProcessId(hwnd, out pid);
+        return el.Pid == (int)pid && (GetWindowLongW(own, -16) & 0xC00000 /* WS_CAPTION */) != 0xC00000;
+    }
+
+    private static IEnumerable<Control> WalkChildren(Control parent, IntPtr hwnd)
     {
         if (IsNativeLeaf(parent)) yield break;
         for (var child = controlWalker.GetFirstChildElementBuildCache(parent.Element, inspectionCache); child != null;
             child = controlWalker.GetNextSiblingElementBuildCache(child, inspectionCache))
-            yield return new Control(child, false);
+        {
+            var control = new Control(child, false);
+            if (!InWindow(control, hwnd)) yield break;
+            yield return control;
+        }
     }
 
     private static IEnumerable<Control> DirectChildren(Control root, IntPtr hwnd, int pid)
@@ -1292,7 +1309,7 @@ public static class T3ComputerUseNative
         bool native = cls == "#32770" || cls.StartsWith("WindowsForms10.Window.", StringComparison.OrdinalIgnoreCase);
         var handles = native ? NativeChildren(hwnd) : null;
         if (handles == null || handles.Length < 32)
-            return WalkChildren(root);
+            return WalkChildren(root, hwnd);
         if (previous != null && previous.Root == hwnd && previous.Pid == pid &&
             previous.Age.ElapsedMilliseconds < 15000 && previous.Handles.SequenceEqual(handles))
         {
@@ -1316,7 +1333,7 @@ public static class T3ComputerUseNative
             catch (COMException) { }
         }
         // Keep the 2,500-node limit, including the root and one lookahead for truncation.
-        var children = WalkChildren(root).Take(2500).ToArray();
+        var children = WalkChildren(root, hwnd).Take(2500).ToArray();
         // Virtualized lists and mixed native/virtual content always use the walker.
         if (children.Length < 2500 &&
             children.All(e => e.Pid == pid && !e.IsPassword && (e.Handle != 0 || e.Role == "TitleBar")) &&
@@ -1545,7 +1562,7 @@ public static class T3ComputerUseNative
                         if (el.IsPassword) continue;
                         string role = el.Role;
                         bool childInsideItem = insideItem || IsItemContainerType(role);
-                        var children = visited == 1 ? DirectChildren(el, hwnd, pid) : WalkChildren(el);
+                        var children = visited == 1 ? DirectChildren(el, hwnd, pid) : WalkChildren(el, hwnd);
                         foreach (var child in children)
                         {
                             if (visited + queue.Count >= 2500) { truncated = true; break; }
