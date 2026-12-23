@@ -6,6 +6,8 @@ pub trait Driver {
     fn prepare(&mut self) -> Result<()> {
         Ok(())
     }
+    /// Show where the agent is about to act. Decoration only, so it cannot fail.
+    fn point_at(&mut self, _params: &V) {}
     fn call(&mut self, method: &str, params: &V) -> Result<V>;
 }
 
@@ -41,6 +43,7 @@ pub use worker::Desktop;
 #[cfg(windows)]
 mod worker {
     use super::*;
+    use crate::windows::cursor::AgentCursor;
     use anyhow::{bail, ensure};
     use serde_json::json;
     use std::io::{BufRead, BufReader, Write};
@@ -54,6 +57,7 @@ mod worker {
     #[derive(Default)]
     pub struct Desktop {
         worker: Option<Worker>,
+        cursor: Option<AgentCursor>,
     }
 
     impl Desktop {
@@ -70,7 +74,22 @@ mod worker {
             Ok(())
         }
 
+        fn point_at(&mut self, params: &V) {
+            if let Ok(point) = self.call("controlPoint", params) {
+                self.cursor
+                    .get_or_insert_with(AgentCursor::start)
+                    .show(&params["window"], &point);
+            }
+        }
+
         fn call(&mut self, method: &str, params: &V) -> Result<V> {
+            // The agent should see the desktop, not its own cursor on top of it.
+            if method == "screenshot"
+                && params["windowId"].is_null()
+                && let Some(cursor) = &self.cursor
+            {
+                cursor.hide();
+            }
             if let Some(result) = crate::windows::call(method, params) {
                 return result;
             }

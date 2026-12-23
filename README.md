@@ -46,6 +46,10 @@ Optionally, `desktop-control --install-agent-docs` [adds usage instructions](doc
 - **Work in the background:** Press buttons and fill in fields without moving your pointer
 - **Go faster:** Run up to 20 steps in one call, or wait until something appears
 
+On Windows you can watch it work. A labelled cursor of its own glides to each control the agent uses in the background, and yours stays where it is:
+
+<img src="assets/agent-cursor.gif" width="446" alt="A yellow cursor labelled agent fills in a field, ticks two checkboxes and clicks Save.">
+
 Coordinates are scaled for you, including on high-DPI and multi-monitor setups. All 11 tools are described in the [reference](docs/REFERENCE.md#tools).
 
 Background control works on Windows, macOS and Linux with X11, for apps that expose accessible controls. Some apps still come to the front: Chromium and Electron do when a field is edited. Wayland support is [limited](docs/REFERENCE.md#platform-support).

@@ -148,6 +148,9 @@ impl<D: Driver> Session<D> {
             return Ok(json!({"windowId":target["id"],"ref":id,"action":op,"dryRun":true}));
         }
         let view = self.view(&target);
+        if self.policy.agent_cursor {
+            self.driver.point_at(&p);
+        }
         self.driver.call("background", &p)?;
         // The user may be working. Never undo focus or pointer changes.
         let focus = self

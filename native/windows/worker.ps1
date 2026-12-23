@@ -1490,6 +1490,19 @@ public static class T3ComputerUseNative
         return new InvalidOperationException("Background '" + action + "' failed: " + (string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message) + ". Inspect this window again.");
     }
 
+    // Where to draw the agent cursor. The action itself checks the control again.
+    public static object ControlPoint(string id, string key)
+    {
+        Dictionary<string, IUIAutomationElement> known;
+        IUIAutomationElement element;
+        if (!inspections.TryGetValue(id, out known) || !known.TryGetValue(key, out element))
+            throw new InvalidOperationException("Unknown background control.");
+        var r = new Control(element, true).Bounds;
+        if (r == null || r.Length != 4 || !(r[2] > 0 && r[3] > 0))
+            throw new InvalidOperationException("Background control has no position.");
+        return new { x = (int)(r[0] + r[2] / 2), y = (int)(r[1] + r[3] / 2) };
+    }
+
     public static object Background(string id, int pid, string title, string action, string key, string text, string query, string[] roles, int offset, int limit, int[] hosted)
     {
         var hwnd = ParseHwnd(id);
@@ -1803,6 +1816,9 @@ function Handle-Request($req) {
         }
         'windowAtPoint' {
             return @{ id = [T3ComputerUseNative]::WindowAtPoint([int]$p.x, [int]$p.y) }
+        }
+        'controlPoint' {
+            return [T3ComputerUseNative]::ControlPoint([string]$p.window.id, [string]$p.key)
         }
         'background' {
             $roles = ConvertTo-StringArray $p.roles

@@ -35,6 +35,7 @@ Everything the [README](../README.md) leaves out.
 | `COMPUTER_USE_BLOCKED_APPS` | `1password,bitwarden,keepass,dashlane,lastpass,credentialuibroker` | CSV blocklist of apps the agent may never focus or send input to |
 | `COMPUTER_USE_MAX_WIDTH` | `1280` | Default maximum width of screenshots in pixels |
 | `COMPUTER_USE_MAX_BATCH_STEPS` | `20` | Maximum actions permitted in a single `computer_batch` call (1–50) |
+| `COMPUTER_USE_AGENT_CURSOR` | `true` | Windows only. Set `false` to hide the agent's own cursor during background control |
 | `COMPUTER_USE_DRY_RUN` | `false` | Set `true` to validate and log input actions without injecting OS events |
 
 ## Platform support
@@ -75,6 +76,8 @@ An action reports what it changed in the window, so another inspection is often 
 `changes` holds up to 20 lines and `moreChanges` counts the rest. `changesIncomplete` marks windows too large to compare fully. `newWindows` lists windows that opened meanwhile, such as a dialog, and can include ones from other apps. `changesError` means the window could not be read afterwards, for example because it closed. An empty list means nothing visible changed yet.
 
 `setValue` replaces the entire field. An empty string clears it. Use `invoke` for buttons, `toggle` for checkboxes and `select` for supported Windows selection items. Refs expire 60 seconds after the last inspection that listed the control. Further inspections, pages and narrower searches keep earlier refs, and a control that is listed again keeps its ref. The session retains up to 16 windows and evicts the oldest inspection first. A changed window identity, title or control can invalidate a ref earlier.
+
+On Windows, background actions show a yellow cursor labelled "agent" on the control they operate. It is separate from your pointer, ignores clicks and never takes focus. It sits directly above the target window, so windows in front of that one cover it too. It follows the window and disappears after five seconds without an action, or when the agent captures the desktop. macOS and Linux do not show it yet.
 
 To search a dense window, send `{"windowId":"12345","action":"inspect","roles":["Button"],"query":"Save","maxControls":10}`. The native helper filters before paging. If there are more matches, the last line gives the `offset` for the next page. Use it with the same filters and page size. A search without matches lists the roles the window does have. Each page reads the current UI, so results can shift. For dense WinForms windows and standard Windows dialogs, the worker can reuse the most recent list of native child controls for 15 seconds. It checks the ordered window handles and refreshes properties and actions on each request. A changed layout triggers a fresh walk. A page contains up to 250 matches. A line starting with `Incomplete scan` means controls may be missing, either because it reached the 2,500-node limit or because web content was still loading. Chromium and Electron apps build their accessibility tree only once something reads the window, so on Windows the first scan can wait up to two seconds for page content. Counts cover only the scanned controls. Controls drawn by another process inside the window are included on Windows, such as WebView2 pages and Store apps, unless that process is on the blocklist.
 
