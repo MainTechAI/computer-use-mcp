@@ -8,6 +8,7 @@ Everything the [README](../README.md) leaves out.
 - [Background control](#background-control)
 - [Waiting, coordinates and diffs](#waiting-coordinates-and-diffs)
 - [Agent instructions and skill](#agent-instructions-and-skill)
+- [Updating](#updating)
 - [Troubleshooting](#troubleshooting)
 
 ## Tools
@@ -118,7 +119,7 @@ For repeated observations use `computer_ui_tree({ windowId: "12345", diff: true 
 
 ## Agent instructions and skill
 
-T3 Code exposes the `desktop-control` server through MCP tool discovery. The optional installer also adds instructions and a skill to your agent config files. The skill keeps its existing `computer-use` directory so upgrades update it in place.
+The server sends short usage instructions to every client when it connects. The optional installer also adds instructions and a skill to your agent config files. The skill keeps its existing `computer-use` directory so upgrades update it in place.
 
 ```bash
 # Install into Claude (~/.claude), Codex (~/.codex), and Antigravity (~/.gemini)
@@ -139,15 +140,29 @@ desktop-control --uninstall-agent-docs
 
 Managed sections are wrapped in `<!-- computer-use-mcp:start -->` / `<!-- computer-use-mcp:end -->`, so re-running updates in place without duplicating content and uninstalling never deletes your existing rules.
 
+## Updating
+
+Run the install command again with `--force`. Windows cannot replace a program while a client is running it, but it can rename it. You don't have to close anything:
+
+```powershell
+cd ~\.cargo\bin
+Rename-Item desktop-control.exe "desktop-control-$(Get-Random).old.exe"
+cargo install --locked --force --git https://github.com/MainTechAI/computer-use-mcp-t3-code
+```
+
+Open sessions keep the old version and new ones use the update. Delete the `.old.exe` file once nothing uses it.
+
+The executable contains its helper scripts and keeps a copy in your cache folder, such as `%LOCALAPPDATA%\desktop-control` on Windows. It writes that copy again if it is missing or changed.
+
 ## Troubleshooting
 
 ### A thread cannot see the desktop tools
 
 Run `desktop-control --probe`. It requests native status without printing window titles. If this succeeds but an agent lacks tools, check that its provider has `desktop-control` enabled and reconnect the session. A local probe cannot inspect an existing provider session.
 
-### The server cannot find its helper scripts
+### Linux cannot open the display
 
-The executable loads helper scripts from this checkout, so keep the checkout in place. If you move the binary or use a custom Cargo target directory, set `DESKTOP_CONTROL_REPO` to the absolute path of the checkout in the server environment.
+Some clients start servers with a minimal environment. Add `DISPLAY`, and `XAUTHORITY` if you use it, to the server's `env` in the client config. On Wayland add `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`.
 
 ### Upgrading from the Node version
 

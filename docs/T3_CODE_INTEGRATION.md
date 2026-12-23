@@ -25,7 +25,7 @@ Use `desktop-control` as the server name. If you registered this project as `com
 
 1. In **Settings → Tools → Add MCP Server**, enter the name `desktop-control`, the command `<repo>/rust/target/release/desktop-control` (`.exe` on Windows) and no arguments.
 2. Ask a T3 Code agent to register `desktop-control` with `t3_mcp_server_update` for the environment or a single `projectId`.
-3. Run `desktop-control --print-t3-config` to generate the `desktop-control` entry for `mcpServers`.
+3. Run `desktop-control --print-config` to generate the `desktop-control` entry for `mcpServers`.
 
 > **Important:** T3 Code reads `settings.json` immediately on save, and **new agent sessions** receive the MCP server when they start. Start a fresh thread after adding it to test live!
 

@@ -9,7 +9,14 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value as V, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const BACKGROUND: &str = "native/macos/background.swift";
+const BACKGROUND: (&str, &str) = (
+    "background.swift",
+    include_str!("../../native/macos/background.swift"),
+);
+const DESKTOP: (&str, &str) = (
+    "desktop.swift",
+    include_str!("../../native/macos/desktop.swift"),
+);
 
 pub fn call(method: &str, p: &V) -> Result<V> {
     match method {
@@ -92,11 +99,7 @@ pub fn call(method: &str, p: &V) -> Result<V> {
 }
 
 fn desktop(method: &str, p: &V) -> Result<V> {
-    process::helper(
-        "swift",
-        "native/macos/desktop.swift",
-        &json!({"method":method,"params":p}),
-    )
+    process::helper("swift", DESKTOP, &json!({"method":method,"params":p}))
 }
 
 fn script(source: &str) -> Result<V> {

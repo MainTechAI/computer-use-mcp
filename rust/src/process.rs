@@ -121,9 +121,9 @@ pub fn launch<S: AsRef<str>>(target: &str, args: &[S]) -> Result<u32> {
     Ok(pid)
 }
 
-/// Send one JSON request to a script in `native/` and parse its JSON reply.
-pub fn helper(interpreter: &str, script: &str, request: &V) -> Result<V> {
-    let path = crate::driver::repo_root()?.join(script);
+/// Send one JSON request to a helper script and parse its JSON reply.
+pub fn helper(interpreter: &str, (name, source): (&str, &str), request: &V) -> Result<V> {
+    let path = crate::driver::script(name, source)?;
     let out = run(
         interpreter,
         &[path.to_string_lossy()],

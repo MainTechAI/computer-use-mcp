@@ -36,6 +36,12 @@ impl Client {
         );
         assert_eq!(hello["protocolVersion"], "2025-06-18");
         assert_eq!(hello["serverInfo"]["name"], "desktop-control");
+        assert!(
+            hello["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("computer_background")
+        );
         client.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
         client
     }
