@@ -1,6 +1,7 @@
 //! The agent's own cursor: a picture that glides to the control a background
 //! action operates. It ignores clicks, never takes focus and stays directly
-//! above its target window, so windows in front of the target still cover it.
+//! above its target window and the menus and dialogs of that window, so other
+//! windows in front of the target still cover it.
 //! While the agent uses the real pointer, the picture follows that instead.
 use super::*;
 use capture::MemoryBitmap;
@@ -241,22 +242,60 @@ impl Shown {
         true
     }
 
+    /// The target, or the highest menu, list or dialog of it under the cursor.
+    /// Those are windows of their own, in front of the target.
+    fn base(&self, x: i32, y: i32) -> HWND {
+        let mut base = self.target;
+        unsafe {
+            let (mut size, mut pid) = (RECT::default(), 0);
+            GetWindowRect(self.overlay, &mut size);
+            let (right, bottom) = (x + size.right - size.left, y + size.bottom - size.top);
+            GetWindowThreadProcessId(self.target, &mut pid);
+            let mut h = GetWindow(self.target, GW_HWNDPREV);
+            while !h.is_null() {
+                let (mut r, mut process) = (RECT::default(), 0);
+                GetWindowThreadProcessId(h, &mut process);
+                // Some menus have no owner. Their style tells them from the
+                // app's other main windows.
+                let menu = process == pid
+                    && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION
+                    && GetWindowLongW(h, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST)
+                        != 0;
+                if (menu || GetAncestor(h, GA_ROOTOWNER) == self.target)
+                    && h != self.overlay
+                    && IsWindowVisible(h) != 0
+                    && GetWindowRect(h, &mut r) != 0
+                    && r.left < right
+                    && x < r.right
+                    && r.top < bottom
+                    && y < r.bottom
+                {
+                    base = h;
+                }
+                h = GetWindow(h, GW_HWNDPREV);
+            }
+        }
+        base
+    }
+
     fn place(&self) {
         let tip = (TIP * self.scale).round() as i32;
+        let (x, y) = (self.at.x - tip, self.at.y - tip);
         let topmost = |h| unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 };
         let mut flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
         unsafe {
+            let base = self.base(x, y);
             let mut above = if self.target.is_null() {
                 HWND_TOPMOST
             } else {
-                GetWindow(self.target, GW_HWNDPREV)
+                GetWindow(base, GW_HWNDPREV)
             };
             if self.target.is_null() {
                 // Always on top, like the pointer itself.
             } else if above == self.overlay {
                 flags |= SWP_NOZORDER;
-            } else if above.is_null() || topmost(above) != topmost(self.target) {
-                above = if topmost(self.target) {
+            } else if above.is_null() || topmost(above) != topmost(base) {
+                above = if topmost(base) {
                     HWND_TOPMOST
                 } else if topmost(self.overlay) {
                     HWND_NOTOPMOST
@@ -264,15 +303,7 @@ impl Shown {
                     HWND_TOP
                 };
             }
-            SetWindowPos(
-                self.overlay,
-                above,
-                self.at.x - tip,
-                self.at.y - tip,
-                0,
-                0,
-                flags,
-            );
+            SetWindowPos(self.overlay, above, x, y, 0, 0, flags);
         }
     }
 }

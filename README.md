@@ -16,11 +16,7 @@ https://github.com/user-attachments/assets/0fc5ae5c-c1c7-4427-9e6c-f62b4981e9c3
   <sub>A scripted demo, sped up. Every click and brush stroke is real input sent through this server, and the painting took about 16 minutes.</sub>
 </p>
 
-It can also work in the background. The agent uses one window while you keep your mouse and keyboard in another. On Windows it even gets its own cursor, so you can see what it's up to:
-
-<p align="center">
-  <img src="assets/agent-cursor.gif" width="446" alt="A yellow cursor labelled agent fills in a field, ticks two checkboxes and clicks Save.">
-</p>
+It can also work in the background. The agent uses one window while you keep your mouse and keyboard in another. On Windows it even gets its own cursor, so you can see what it's up to.
 
 It works with Claude, Codex, Gemini, T3 Code and anything else that can run a local MCP server.
 

@@ -56,6 +56,26 @@ fn agent_cursor(client: &Client, window: &V) -> Option<u32> {
     }
 }
 
+/// The list of an open dropdown in a process.
+fn open_list(pid: u32) -> Option<V> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let class: Vec<u16> = "ComboLBox\0".encode_utf16().collect();
+    let mut list = std::ptr::null_mut();
+    loop {
+        let mut owner = 0;
+        unsafe {
+            list = FindWindowExW(std::ptr::null_mut(), list, class.as_ptr(), std::ptr::null());
+            GetWindowThreadProcessId(list, &mut owner);
+        }
+        if list.is_null() {
+            return None;
+        }
+        if owner == pid && unsafe { IsWindowVisible(list) } != 0 {
+            return Some((list as isize).to_string().into());
+        }
+    }
+}
+
 fn controls(result: &V) -> &Vec<V> {
     result["controls"].as_array().unwrap()
 }
@@ -217,11 +237,18 @@ fn background_control_keeps_focus_and_pointer() {
     let toggle_list = json!({"windowId":window,"action":"invoke","ref":sizes["ref"]});
     client.tool("background", toggle_list.clone());
     sleep(Duration::from_millis(300));
+    // The list covers the button that opened it, but not the agent's cursor.
+    let list = open_list(fixture.0.id()).expect("The list did not open");
+    let cursor = agent_cursor(&client, &list);
     let tree = client.text(
         "ui_tree",
         json!({"windowId":window,"maxDepth":4,"maxElements":100}),
     );
     client.tool("background", toggle_list);
+    sleep(Duration::from_millis(300));
+    assert!(cursor.is_some(), "The open list covers the agent cursor");
+    let style = agent_cursor(&client, &window).expect("The cursor left the window");
+    assert_eq!(style & 0x0808_0028, 0x0808_0020, "The cursor stayed on top");
     // Do not print the tree: a failure would contain text from the user's windows.
     assert!(tree.contains("Large"), "The list did not open");
     assert!(
