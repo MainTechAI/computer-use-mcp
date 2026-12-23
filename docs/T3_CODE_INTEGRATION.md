@@ -1,7 +1,7 @@
 # T3 Code Integration & Upstream PR Blueprint
 
 This guide covers:
-1. **Installing & testing** `computer-use-mcp-t3-code` inside your local **T3 Code** app today.
+1. **Installing & testing** `computer-use-mcp` inside your local **T3 Code** app today.
 2. **How T3 Code loads local MCP servers** across every provider.
 3. **Upstream PR blueprint** for bringing native Windows/Linux computer use into [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) alongside PR [#51076](https://github.com/pingdotgg/t3code/pull/51076).
 

@@ -3,27 +3,31 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MainTechAI/computer-use-mcp-t3-code/actions/workflows/verify.yml"><img src="https://github.com/MainTechAI/computer-use-mcp-t3-code/actions/workflows/verify.yml/badge.svg?branch=master" alt="Build status"></a>
+  <a href="https://github.com/MainTechAI/computer-use-mcp/actions/workflows/verify.yml"><img src="https://github.com/MainTechAI/computer-use-mcp/actions/workflows/verify.yml/badge.svg?branch=master" alt="Build status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f4f4c" alt="MIT license"></a>
   <a href="https://buymeacoffee.com/maintechai"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffc940?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
-An MCP server that lets AI agents use your desktop. They can take screenshots, click, type and manage windows in your native apps. It works with Claude, Codex, Gemini, T3 Code and any other client that runs local MCP servers.
+AI agents are good with code and web pages, but most of them can't touch the other apps on your computer. This MCP server lets them. Your agent can look at the screen, click, type and manage windows, much like you would.
 
-Agents can also work in a background window through its accessibility controls, so your mouse and keyboard stay yours.
+It can also work in the background. The agent uses one window while you keep your mouse and keyboard in another. On Windows it even gets its own cursor, so you can see what it's up to:
 
-The server is written in Rust and runs on your own machine.
+<p align="center">
+  <img src="assets/agent-cursor.gif" width="446" alt="A yellow cursor labelled agent fills in a field, ticks two checkboxes and clicks Save.">
+</p>
+
+It works with Claude, Codex, Gemini, T3 Code and anything else that can run a local MCP server.
 
 ## Install
 
-You need [Rust](https://rustup.rs). macOS and Linux also need a few [system tools](docs/REFERENCE.md#platform-support).
+You'll need [Rust](https://rustup.rs). On macOS and Linux you'll also need [a few system tools](docs/REFERENCE.md#platform-support).
 
 ```bash
-cargo install --locked --git https://github.com/MainTechAI/computer-use-mcp-t3-code
+cargo install --locked --git https://github.com/MainTechAI/computer-use-mcp
 desktop-control --check
 ```
 
-Then add it to your client:
+If the check prints your display info, you're good. Now tell your agent about it.
 
 **Claude Code**
 
@@ -43,60 +47,51 @@ codex mcp add desktop-control -- desktop-control
 gemini mcp add --scope user desktop-control desktop-control
 ```
 
-**T3 Code:** open **Settings → Tools → Add MCP Server**. Use `desktop-control` as the name and the full path to the program as the command.
+**T3 Code**
 
-**Claude Desktop and others:** run `desktop-control --print-config` and paste the result into the client's MCP config. In Claude Desktop that's **Settings → Developer → Edit Config**. Quit and reopen it afterwards.
+Go to **Settings → Tools → Add MCP Server**. Name it `desktop-control` and enter the full path to the program as the command.
 
-Keep the name `desktop-control`, because Claude Code reserves `computer-use` for its own server. Start a new session and try:
+**Claude Desktop and everything else**
+
+Run `desktop-control --print-config` and paste the result into your app's MCP config. In Claude Desktop that's under **Settings → Developer → Edit Config**. Restart the app when you're done.
+
+Then start a new chat and try something like:
 
 > Open a text editor and write me a haiku about mice.
 
-To update, see [Updating](docs/REFERENCE.md#updating).
+Please keep the name `desktop-control`. Claude Code already uses `computer-use` for its own server, and the two would clash.
 
-## What agents can do
+## Good to know
 
-- **See:** Screenshot a display or window, zoom into small text, read the accessibility tree
-- **Act:** Click, drag, scroll, type, press shortcuts, use the clipboard
-- **Manage windows:** List, launch, focus, resize and close them
-- **Work in the background:** Press buttons and fill in fields without moving your pointer
-- **Go faster:** Run up to 20 steps in one call, or wait until something appears
+Background mode needs an app that supports accessibility tools. Many do. A few still pop to the front, like Chrome and Electron apps when the agent types into a field. On Linux it needs X11, and Wayland support is [limited](docs/REFERENCE.md#platform-support) overall.
 
-On Windows you can watch it work. A labelled cursor of its own glides to each control the agent uses in the background, and yours stays where it is:
+For everything else the agent uses your real mouse and keyboard, so you'll see your pointer move.
 
-<img src="assets/agent-cursor.gif" width="446" alt="A yellow cursor labelled agent fills in a field, ticks two checkboxes and clicks Save.">
+## Staying safe
 
-Coordinates are scaled for you, including on high-DPI and multi-monitor setups. All 11 tools are described in the [reference](docs/REFERENCE.md#tools).
+You're giving an agent real control of your computer, so keep an eye on it. The server runs on your machine, but whatever the agent looks at, screenshots included, goes to the AI service you use.
 
-Background control works on Windows, macOS and Linux with X11, for apps that expose accessible controls. Some apps still come to the front: Chromium and Electron do when a field is edited. Wayland support is [limited](docs/REFERENCE.md#platform-support).
+Password managers are blocked out of the box. You can tighten things further with these settings in the server's environment:
 
-## Safety
-
-This gives an agent real control of your computer, so keep an eye on it.
-
-- Password managers are blocked by default, and password fields are redacted from the accessibility tree.
-- `COMPUTER_USE_FAILSAFE_CORNER=true` blocks input while your mouse is in the top-left corner.
+- `COMPUTER_USE_FAILSAFE_CORNER=true` stops input while your mouse is in the top-left corner.
 - `COMPUTER_USE_ALLOWED_APPS=notepad,code` limits the agent to the apps you list.
-- `COMPUTER_USE_DRY_RUN=true` checks actions without performing them.
+- `COMPUTER_USE_DRY_RUN=true` lets you test without anything actually being clicked or typed.
 
-Set these in the server's environment. The rest are in the [reference](docs/REFERENCE.md#environment-variables).
+## Working on the code
 
-## Development
+It's written in Rust and lives in the `rust` folder:
 
 ```bash
 cd rust
-cargo fmt --check
-cargo clippy --locked --release --all-targets -- -D warnings
 cargo test --locked --release
 ```
 
-The tests use a simulated desktop. To check a real one, run `cargo test --release --test stdio -- --ignored`, which only reads the screen. On Windows, `cargo test --release --test background -- --ignored --nocapture` also operates test windows, so leave the mouse alone while it runs.
-
-[tools.json](rust/tools.json) defines the tools and [keys.json](rust/keys.json) the key names.
+These tests use a pretend desktop, so they won't touch yours. CI also runs `cargo fmt --check` and `cargo clippy --locked --release --all-targets -- -D warnings`. The tests that use your real desktop are described at the top of the files in [rust/tests](rust/tests).
 
 ## More
 
-- [Reference](docs/REFERENCE.md): tools, settings, background control and troubleshooting
-- [T3 Code integration](docs/T3_CODE_INTEGRATION.md): setup details and the upstream plan
-- [Research and architecture](docs/RESEARCH_AND_ARCHITECTURE.md): how it works and why
+The [reference](docs/REFERENCE.md) covers every tool and setting, [updating](docs/REFERENCE.md#updating) and troubleshooting. There are also notes on [how it works](docs/RESEARCH_AND_ARCHITECTURE.md) and on [T3 Code](docs/T3_CODE_INTEGRATION.md).
+
+Something broken or missing? [Open an issue](https://github.com/MainTechAI/computer-use-mcp/issues).
 
 [MIT](LICENSE) licensed.

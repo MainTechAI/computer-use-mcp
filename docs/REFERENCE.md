@@ -147,7 +147,7 @@ Run the install command again with `--force`. Windows cannot replace a program w
 ```powershell
 cd ~\.cargo\bin
 Rename-Item desktop-control.exe "desktop-control-$(Get-Random).old.exe"
-cargo install --locked --force --git https://github.com/MainTechAI/computer-use-mcp-t3-code
+cargo install --locked --force --git https://github.com/MainTechAI/computer-use-mcp
 ```
 
 Open sessions keep the old version and new ones use the update. Delete the `.old.exe` file once nothing uses it.
