@@ -9,6 +9,8 @@ pub trait Driver {
     }
     /// Show where the agent is about to act. Decoration only, so it cannot fail.
     fn point_at(&mut self, _params: &V) {}
+    /// Mark the real pointer while the agent moves it. Also only decoration.
+    fn mark_pointer(&mut self) {}
     fn call(&mut self, method: &str, params: &V) -> Result<V>;
 }
 
@@ -137,6 +139,12 @@ mod worker {
                     .get_or_insert_with(AgentCursor::start)
                     .show(&params["window"], &point);
             }
+        }
+
+        fn mark_pointer(&mut self) {
+            self.cursor
+                .get_or_insert_with(AgentCursor::start)
+                .follow_pointer();
         }
 
         fn call(&mut self, method: &str, params: &V) -> Result<V> {

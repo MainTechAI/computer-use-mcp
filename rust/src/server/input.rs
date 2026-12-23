@@ -197,6 +197,9 @@ impl<D: Driver> Session<D> {
         detail["cursor"] = if self.policy.dry {
             dest.unwrap_or(cursor)
         } else {
+            if self.policy.agent_cursor {
+                self.driver.mark_pointer();
+            }
             self.driver.call(method, &p)?
         };
         Ok(detail)

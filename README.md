@@ -10,6 +10,12 @@
 
 AI agents are good with code and web pages, but most of them can't touch the other apps on your computer. This MCP server lets them. Your agent can look at the screen, click, type and manage windows, much like you would.
 
+<p align="center">
+  <a href="https://github.com/MainTechAI/computer-use-mcp/blob/master/assets/demo.mp4"><img src="assets/demo.gif" width="800" alt="Time-lapse: a prompt asks for The Starry Night, the yellow agent pointer finds it on Wikipedia, then paints it stroke by stroke in Microsoft Paint."></a>
+  <br>
+  <sub>A scripted demo, sped up. Every click and brush stroke is real input sent through this server, and the painting took about 16 minutes. <a href="https://github.com/MainTechAI/computer-use-mcp/blob/master/assets/demo.mp4">Watch it with sound</a>.</sub>
+</p>
+
 It can also work in the background. The agent uses one window while you keep your mouse and keyboard in another. On Windows it even gets its own cursor, so you can see what it's up to:
 
 <p align="center">
