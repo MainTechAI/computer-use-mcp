@@ -1,6 +1,7 @@
 //! The agent's own cursor: a picture that glides to the control a background
 //! action operates. It ignores clicks, never takes focus and stays directly
 //! above its target window, so windows in front of the target still cover it.
+//! While the agent uses the real pointer, the picture follows that instead.
 use super::*;
 use capture::MemoryBitmap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -8,6 +9,8 @@ use std::time::{Duration, Instant};
 
 const GLIDE: Duration = Duration::from_millis(150);
 const LINGER: Duration = Duration::from_secs(5);
+/// Shorter for the real pointer, which the user may take back at any time.
+const FOLLOW: Duration = Duration::from_millis(1500);
 /// The picture holds this many pixels per logical pixel.
 const DETAIL: f64 = 6.8;
 /// The tip of the arrow, in logical pixels.
@@ -20,6 +23,7 @@ enum Command {
         y: i32,
         arrived: Sender<()>,
     },
+    Follow,
     Hide(Sender<()>),
 }
 
@@ -49,6 +53,11 @@ impl AgentCursor {
             // Also returns when the cursor could not be shown.
             let _ = wait.recv_timeout(GLIDE * 2);
         }
+    }
+
+    /// Stay on the real pointer for a moment after the agent used it.
+    pub fn follow_pointer(&self) {
+        let _ = self.0.send(Command::Follow);
     }
 
     /// Return once the cursor is off the screen, so captures do not contain it.
@@ -88,6 +97,15 @@ fn run(commands: &Receiver<Command>) {
                     }
                 }
             }
+            Ok(Command::Follow) => {
+                if let Some(at) = pointer() {
+                    shown = shown.or_else(|| Shown::new(null_mut(), POINT::default(), at));
+                    if let Some(s) = &mut shown {
+                        s.target = null_mut();
+                        s.since = Instant::now();
+                    }
+                }
+            }
             Ok(Command::Hide(done)) => {
                 if shown.take().is_some() {
                     unsafe { DwmFlush() };
@@ -103,6 +121,11 @@ fn run(commands: &Receiver<Command>) {
     }
 }
 
+fn pointer() -> Option<POINT> {
+    let mut p = POINT::default();
+    (unsafe { GetCursorPos(&mut p) } != 0).then_some(p)
+}
+
 /// The top left corner of a window that can show a cursor.
 fn origin(h: HWND) -> Option<POINT> {
     let mut r = RECT::default();
@@ -116,6 +139,7 @@ fn origin(h: HWND) -> Option<POINT> {
 struct Shown {
     overlay: HWND,
     scale: f64,
+    /// Null while the cursor follows the real pointer.
     target: HWND,
     /// Relative to the target window, so the cursor follows when it moves.
     offset: POINT,
@@ -173,7 +197,8 @@ impl Shown {
     }
 
     fn next_frame(&self) -> Duration {
-        Duration::from_millis(if self.since.elapsed() < GLIDE { 8 } else { 60 })
+        let moving = self.target.is_null() || self.since.elapsed() < GLIDE;
+        Duration::from_millis(if moving { 8 } else { 60 })
     }
 
     /// Draw the current position. False once the cursor should disappear.
@@ -185,15 +210,23 @@ impl Shown {
             }
         }
         let elapsed = self.since.elapsed();
-        let Some(origin) = origin(self.target).filter(|_| elapsed < GLIDE + LINGER) else {
-            return false;
-        };
-        let left = 1.0 - (elapsed.as_secs_f64() / GLIDE.as_secs_f64()).min(1.0);
-        let step = |from: i32, to: i32| to + (f64::from(from - to) * left.powi(3)).round() as i32;
-        self.at = POINT {
-            x: step(self.from.x, origin.x + self.offset.x),
-            y: step(self.from.y, origin.y + self.offset.y),
-        };
+        if self.target.is_null() {
+            let Some(at) = pointer().filter(|_| elapsed < FOLLOW) else {
+                return false;
+            };
+            self.at = at;
+        } else {
+            let Some(origin) = origin(self.target).filter(|_| elapsed < GLIDE + LINGER) else {
+                return false;
+            };
+            let left = 1.0 - (elapsed.as_secs_f64() / GLIDE.as_secs_f64()).min(1.0);
+            let step =
+                |from: i32, to: i32| to + (f64::from(from - to) * left.powi(3)).round() as i32;
+            self.at = POINT {
+                x: step(self.from.x, origin.x + self.offset.x),
+                y: step(self.from.y, origin.y + self.offset.y),
+            };
+        }
         let scale = scale_at(self.at);
         if scale != self.scale {
             if draw(self.overlay, scale).is_err() {
@@ -213,12 +246,20 @@ impl Shown {
         let topmost = |h| unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 };
         let mut flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
         unsafe {
-            let mut above = GetWindow(self.target, GW_HWNDPREV);
-            if above == self.overlay {
+            let mut above = if self.target.is_null() {
+                HWND_TOPMOST
+            } else {
+                GetWindow(self.target, GW_HWNDPREV)
+            };
+            if self.target.is_null() {
+                // Always on top, like the pointer itself.
+            } else if above == self.overlay {
                 flags |= SWP_NOZORDER;
             } else if above.is_null() || topmost(above) != topmost(self.target) {
                 above = if topmost(self.target) {
                     HWND_TOPMOST
+                } else if topmost(self.overlay) {
+                    HWND_NOTOPMOST
                 } else {
                     HWND_TOP
                 };
