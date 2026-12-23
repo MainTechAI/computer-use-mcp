@@ -1,5 +1,6 @@
 //! Synchronous Win32 reads. Keep mutations and UI Automation on the shared STA worker.
 mod capture;
+pub mod cursor;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
 use std::mem::size_of_val;

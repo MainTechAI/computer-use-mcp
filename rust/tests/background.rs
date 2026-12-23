@@ -43,6 +43,19 @@ fn timed(client: &mut Client, label: &str, args: V) -> V {
     result
 }
 
+/// The extended style of the server's cursor if it is directly above a window.
+fn agent_cursor(client: &Client, window: &V) -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let target = window.as_str().unwrap().parse::<isize>().unwrap();
+    let mut pid = 0;
+    unsafe {
+        let above = GetWindow(target as _, GW_HWNDPREV);
+        GetWindowThreadProcessId(above, &mut pid);
+        (pid == client.pid() && IsWindowVisible(above) != 0)
+            .then(|| GetWindowLongW(above, GWL_EXSTYLE) as u32)
+    }
+}
+
 fn controls(result: &V) -> &Vec<V> {
     result["controls"].as_array().unwrap()
 }
@@ -103,6 +116,11 @@ fn background_control_keeps_focus_and_pointer() {
         json!([r#"- Button "Embedded""#, r#"+ Button "Embedded pressed""#])
     );
     assert_eq!(pressed["focusChanged"], false);
+    // WS_EX_NOACTIVATE, WS_EX_LAYERED and WS_EX_TRANSPARENT, but not WS_EX_TOPMOST.
+    let style = agent_cursor(&client, &window).expect("No agent cursor above the window");
+    assert_eq!(style & 0x0808_0028, 0x0808_0020);
+    client.tool("screenshot", json!({"maxWidth":320}));
+    assert_eq!(agent_cursor(&client, &window), None);
 
     let everything = json!({"windowId":window});
     let first = client.inspect(everything.clone());

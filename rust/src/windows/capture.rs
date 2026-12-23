@@ -19,8 +19,8 @@ fn top_down_dib_info(width: i32, height: i32) -> BITMAPINFO {
 }
 
 #[derive(Default)]
-struct MemoryBitmap {
-    dc: HDC,
+pub(super) struct MemoryBitmap {
+    pub(super) dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
 }
@@ -40,7 +40,7 @@ impl Drop for MemoryBitmap {
     }
 }
 impl MemoryBitmap {
-    unsafe fn alloc(screen: HDC, width: i32, height: i32) -> Result<(Self, *mut u8)> {
+    pub(super) unsafe fn alloc(screen: HDC, width: i32, height: i32) -> Result<(Self, *mut u8)> {
         ensure!(
             width > 0 && height > 0 && i64::from(width) * i64::from(height) <= MAX_CAPTURE_PIXELS,
             "Capture too large. Set maxHeight or select one display"

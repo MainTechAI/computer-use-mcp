@@ -7,6 +7,7 @@ pub struct Policy {
     pub max_steps: u64,
     pub width: u64,
     pub failsafe: bool,
+    pub agent_cursor: bool,
     pub allowed: Vec<String>,
     pub blocked: Vec<String>,
 }
@@ -17,6 +18,7 @@ impl Default for Policy {
             max_steps: 20,
             width: 1280,
             failsafe: false,
+            agent_cursor: true,
             allowed: vec![],
             blocked: [
                 "1password",
@@ -42,6 +44,14 @@ impl Policy {
                 )
             })
         };
+        let off = |name| {
+            env::var(name).is_ok_and(|s| {
+                matches!(
+                    s.trim().to_ascii_lowercase().as_str(),
+                    "0" | "false" | "no" | "off"
+                )
+            })
+        };
         let csv = |name| {
             env::var(name).ok().map(|s| {
                 s.split(',')
@@ -56,6 +66,7 @@ impl Policy {
                 .and_then(|s| s.trim().parse::<u64>().ok())
         };
         p.failsafe = flag("COMPUTER_USE_FAILSAFE_CORNER");
+        p.agent_cursor = !off("COMPUTER_USE_AGENT_CURSOR");
         p.dry = flag("COMPUTER_USE_DRY_RUN");
         p.max_steps = num("COMPUTER_USE_MAX_BATCH_STEPS")
             .unwrap_or(20)

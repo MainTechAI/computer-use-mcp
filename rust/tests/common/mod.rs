@@ -40,6 +40,11 @@ impl Client {
         client
     }
 
+    #[allow(dead_code)] // Not every test binary uses it.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     fn send(&mut self, message: &V) {
         writeln!(self.input.as_mut().unwrap(), "{message}").unwrap();
     }
