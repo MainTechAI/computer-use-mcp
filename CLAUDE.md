@@ -1,13 +1,13 @@
 <!-- computer-use-mcp:start -->
 ## Local Computer Use MCP (`desktop-control`)
 
-This environment includes the local **`desktop-control`** MCP server for native desktop control across T3 Code agents (Windows, macOS, and Linux).
+This environment includes the local **`desktop-control`** MCP server for native desktop control on Windows, macOS, and Linux.
 
 - **Server name:** `desktop-control`
 - **Tools:** `computer_status`, `computer_screenshot`, `computer_zoom`, `computer_mouse`, `computer_keyboard`, `computer_batch`, `computer_windows`, `computer_ui_tree`, `computer_background`, `computer_clipboard`, `computer_wait`
 - **Background control:** Use `computer_windows` to choose the exact window ID, then `computer_background` to inspect, act by ref and check the result. Narrow `inspect` with `query`, `roles` and `maxControls`; earlier refs stay valid for 60 seconds. Read `changes` and `newWindows` in an action's result to see its effect. Add `verify: {untilText, value | toggleState | absent, timeoutMs}` to wait for a specific or slow result. On failure read `observed` before repeating anything. `computer_wait` takes the same conditions, and `computer_ui_tree` accepts `diff: true`. These options work even if a cached tool schema omits them. Do not switch to foreground input without permission.
-- **When to use:** Use `desktop-control` whenever a task requires inspecting or operating native desktop apps, windows, mouse clicks/drags/scrolls, keyboard shortcuts, or OS UI automation outside the T3 preview browser.
-- **Browser / mobile priority:** For web pages inside T3 Code, still prefer `preview_*` tools first; for iOS/Android simulators, prefer `device_*` tools first.
+- **When to use:** Use `desktop-control` whenever a task requires inspecting or operating native desktop apps, windows, mouse clicks/drags/scrolls, keyboard shortcuts, or OS UI automation outside the browser.
+- **Browser / mobile priority:** Prefer dedicated browser and iOS/Android simulator tools when you have them. In T3 Code those are `preview_*` and `device_*`.
 - **Workflow:**
   1. Call `computer_screenshot` (or `computer_status`) first to capture the desktop and establish the image coordinate space.
   2. Pass `(x, y)` coordinates directly from the latest screenshot (`coordSpace: "image"`, default) to `computer_mouse` or `computer_batch`; coordinates are automatically DPI-scaled to physical screen pixels.
