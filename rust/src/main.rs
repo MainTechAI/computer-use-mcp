@@ -1,4 +1,5 @@
 mod agent_docs;
+mod device;
 mod driver;
 mod geometry;
 #[cfg(any(target_os = "linux", test))]
@@ -20,7 +21,9 @@ mod validate;
 mod windows;
 
 use anyhow::{Result, bail, ensure};
+use device::{DeviceInput, Virtual};
 use driver::{Desktop, Driver};
+use policy::Policy;
 use serde_json::json;
 
 const HELP: &str = "\
@@ -46,7 +49,13 @@ Options for the agent docs commands:
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((command, options)) = args.split_first() else {
-        return protocol::serve(Desktop::default());
+        let policy = Policy::load()?;
+        return if policy.driver_input {
+            let desktop = DeviceInput::<_, Virtual>::new(Desktop::default());
+            protocol::serve(desktop, policy)
+        } else {
+            protocol::serve(Desktop::default(), policy)
+        };
     };
     if let mode @ ("--install-agent-docs" | "--uninstall-agent-docs") = command.as_str() {
         let options = agent_docs::Options::parse(options)?;
@@ -56,6 +65,8 @@ fn main() -> Result<()> {
     }
     ensure!(options.is_empty(), "Too many arguments. Use --help");
     match command.as_str() {
+        #[cfg(windows)]
+        device::native::RELEASE => device::native::release_when_orphaned()?,
         "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
         "--help" | "-h" => println!("{HELP}"),
         "--print-config" | "--print-t3-config" => {
@@ -76,7 +87,15 @@ fn main() -> Result<()> {
                 #[cfg(windows)]
                 desktop.check_worker()?;
             }
+            if Policy::load()?.driver_input {
+                let mut desktop = DeviceInput::<_, Virtual>::new(desktop);
+                summary["input"] = json!(desktop.input_status());
+            }
             println!("{summary:#}");
+            ensure!(
+                mode == "--probe" || summary["input"]["ready"] != false,
+                "The input driver is not ready"
+            );
         }
         _ => bail!("Unknown argument. Use --help"),
     }

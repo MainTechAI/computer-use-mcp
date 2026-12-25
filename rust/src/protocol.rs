@@ -39,6 +39,11 @@ pub(crate) fn recovery(message: &str) -> V {
         || lower.contains("allowed_apps")
     {
         ("policy_denied", "Stop and check the safety policy.")
+    } else if lower.contains("input driver") {
+        (
+            "input_driver_failed",
+            "Tell the user. Only they can install, fix or turn off the input driver.",
+        )
     } else if lower.contains("occluded") {
         (
             "window_occluded",
@@ -171,8 +176,8 @@ impl<D: Driver> Protocol<D> {
     }
 }
 
-pub fn serve(driver: impl Driver) -> Result<()> {
-    let mut protocol = Protocol::new(driver, Policy::load())?;
+pub fn serve(driver: impl Driver, policy: Policy) -> Result<()> {
+    let mut protocol = Protocol::new(driver, policy)?;
     let mut input = io::stdin().lock();
     let mut output = io::BufWriter::new(io::stdout().lock());
     let mut line = Vec::new();

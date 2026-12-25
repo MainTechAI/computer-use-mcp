@@ -37,6 +37,19 @@
    - Block password manager windows by default (`1password`, `bitwarden`, `keepass`, `dashlane`, `lastpass`, `credentialuibroker`).
    - Support an emergency **failsafe corner** (`(0,0)`), explicit app allowlists, and `dryRun` verification mode.
 
+### Driver-level input
+Compared in December 2026 for the optional `COMPUTER_USE_INPUT=driver` mode. The server never bundles or downloads a driver.
+
+| Option | Decision |
+| --- | --- |
+| [FakerInput](https://github.com/Ryochan7/FakerInput) (Windows) | **Used.** MIT, user mode (UMDF), with its own device IDs. Version 0.1.1 has a valid, timestamped signature. Archived after that release. |
+| [Interception](https://github.com/oblitum/Interception) (Windows) | Rejected. Last release in 2017, non-commercial terms for the driver, needs a restart, and it filters the user's real keyboard and mouse. Windows now [stops trusting](https://support.microsoft.com/en-US/Windows/Hardware/Drivers/the-windows-driver-policy) old kernel drivers that Microsoft did not sign. |
+| [libvirtualhid](https://github.com/LizardByte/libvirtualhid) (Windows) | Rejected. Well maintained, but its Windows driver needs a paid licence and is not open source. Absolute positions still use the normal API. |
+| [HIDMaestro](https://github.com/hifihedgehog/HIDMaestro) (Windows) | Rejected. It copies the identity of real devices and adds its own root certificate to the computer. |
+| Own driver with Microsoft's [Virtual HID Framework](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/virtual-hid-framework--vhf-) (Windows) | Rejected for now. It means maintaining and signing a driver. |
+| [uinput](https://docs.kernel.org/input/uinput.html) (Linux) | **Used on X11.** Part of the kernel, which removes the devices when the server ends. On Wayland the server cannot tell which window gets the input, so its app checks would not hold. |
+| [Karabiner's virtual HID device](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (macOS) | Rejected. Maintained, signed and public domain, but it only accepts root processes. An agent's input server should not run as root. |
+
 ---
 
 ## 2. System Architecture
