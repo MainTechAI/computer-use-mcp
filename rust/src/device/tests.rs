@@ -14,6 +14,7 @@ struct World {
     displays: Vec<(i32, i32, i32, i32)>,
     jumps: bool,
     caps: bool,
+    cyrillic: bool,
     refused: Option<Target>,
     /// Fail when this many more events have been sent.
     fails_after: Option<usize>,
@@ -30,6 +31,7 @@ thread_local! {
         displays: vec![(0, 0, 1920, 1080), (-1600, 200, 0, 1100)],
         jumps: false,
         caps: false,
+        cyrillic: false,
         refused: None,
         fails_after: None,
         sent: vec![],
@@ -113,8 +115,9 @@ impl Device for Mock {
         Ok(world(|w| w.caps))
     }
     fn strokes(&mut self, text: &[char]) -> Result<Vec<Option<Stroke>>> {
+        let latin = world(|w| !w.cyrillic);
         let key = |c: &char| {
-            c.is_ascii_alphabetic().then(|| Stroke {
+            (latin && c.is_ascii_alphabetic()).then(|| Stroke {
                 key: c.to_ascii_lowercase() as u8 - b'a' + 4,
                 shift: c.is_ascii_uppercase(),
                 alt_gr: false,
@@ -327,6 +330,31 @@ fn types_through_the_layout_or_not_at_all() {
     );
 }
 
+/// Programs find shortcuts by the key's place when the layout has no such letter.
+#[test]
+fn shortcuts_work_on_layouts_without_latin_letters() {
+    let mut p = start(Policy::default());
+    world(|w| w.cyrillic = true);
+    let ctrl = |down| Event::Key(0xe0, down);
+    let v = |down| Event::Key(0x19, down);
+    let expected = [ctrl(true), v(true), v(false), ctrl(false)];
+    ok(&mut p, "keyboard", json!({"action":"press","key":"ctrl+v"}));
+    assert_eq!(world(|w| std::mem::take(&mut w.sent)), expected);
+    for step in [
+        json!({"action":"down","key":"ctrl"}),
+        json!({"action":"press","key":"V"}),
+        json!({"action":"up","key":"ctrl"}),
+    ] {
+        ok(&mut p, "keyboard", step);
+    }
+    assert_eq!(world(|w| std::mem::take(&mut w.sent)), expected);
+    // Without such a modifier these would type another letter.
+    for key in ["v", "shift+v"] {
+        fails(&mut p, "keyboard", json!({"action":"press","key":key}));
+    }
+    assert_eq!(world(|w| w.sent.clone()), []);
+}
+
 #[test]
 fn releases_held_keys_and_buttons_on_errors_and_exit() {
     let mut p = start(Policy::default());
@@ -415,6 +443,19 @@ fn keeps_every_safety_check() {
 
 #[test]
 fn key_codes_match_the_kernel_table() {
+    for (c, key) in [
+        ('a', 4),
+        ('z', 0x1d),
+        ('1', 0x1e),
+        ('0', 0x27),
+        ('-', 0x2d),
+        ('\\', 0x31),
+        (';', 0x33),
+        ('/', 0x38),
+    ] {
+        assert_eq!(keys::us(c), Some(key));
+    }
+    assert_eq!(keys::us('?'), None);
     // From hid_keyboard in the Linux kernel's drivers/hid/hid-input.c.
     for (usage, code) in [
         (0x04, 30),

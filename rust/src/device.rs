@@ -290,7 +290,8 @@ impl<U: Device> Input<U> {
     }
 
     fn keyboard(&mut self, method: &str, p: &V) -> Result<()> {
-        let stroke = self.key(p["key"].as_str().context("Missing key")?)?;
+        let modifiers = modifiers(p)?;
+        let stroke = self.key(p["key"].as_str().context("Missing key")?, &modifiers)?;
         let key = stroke.key;
         match method {
             "keyDown" => self.press(Event::Key(key, true)),
@@ -301,7 +302,7 @@ impl<U: Device> Input<U> {
                 self.release(Event::Key(key, false))
             }
             "keyPress" => {
-                let mut held = modifiers(p)?;
+                let mut held = modifiers;
                 for (needed, modifier) in [(stroke.shift, SHIFT), (stroke.alt_gr, ALT_GR)] {
                     if needed && !held.contains(&modifier) {
                         held.push(modifier);
@@ -330,14 +331,25 @@ impl<U: Device> Input<U> {
         }
     }
 
-    fn key(&mut self, name: &str) -> Result<Stroke> {
+    fn key(&mut self, name: &str, modifiers: &[Key]) -> Result<Stroke> {
         if let Some(key) = keys::named(name) {
             return Ok(key.into());
         }
         let mut chars = name.chars();
         let stroke = match (chars.next(), chars.next()) {
             // Like the normal mode, "ctrl+C" means the C key without Shift.
-            (Some(c), None) => self.device.strokes(&[c.to_ascii_lowercase()])?[0],
+            (Some(c), None) => {
+                let c = c.to_ascii_lowercase();
+                let shortcut = |key: Key| keys::SHORTCUT.contains(&key);
+                let shortcut = modifiers.iter().any(|key| shortcut(*key))
+                    || self
+                        .held
+                        .iter()
+                        .any(|event| matches!(event, Event::Key(key, _) if shortcut(*key)));
+                // A Cyrillic or Greek layout has no C, but Ctrl and that key still copy.
+                let by_place = || keys::us(c).filter(|_| shortcut).map(Stroke::from);
+                self.device.strokes(&[c])?[0].or_else(by_place)
+            }
             _ => None,
         };
         stroke.with_context(|| format!("The virtual keyboard has no key {name:?}"))

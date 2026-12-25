@@ -5,6 +5,8 @@ pub const ENTER: Key = 0x28;
 pub const TAB: Key = 0x2b;
 pub const SHIFT: Key = 0xe1;
 pub const ALT_GR: Key = 0xe6;
+/// Ctrl, Alt and Meta. With one of these a key gives a command, not a character.
+pub const SHORTCUT: [Key; 3] = [0xe0, 0xe2, 0xe3];
 
 /// Linux key codes for usages 0x04 to 0x65. For the keys that write characters
 /// these are also the scan codes Windows uses.
@@ -41,6 +43,17 @@ pub fn from_code(code: u16) -> Option<Key> {
 #[cfg_attr(windows, allow(dead_code))]
 pub fn codes() -> impl Iterator<Item = u16> {
     usages().map(|(_, code)| code)
+}
+
+/// Where a US keyboard has a character that needs no Shift.
+pub fn us(c: char) -> Option<Key> {
+    const KEYS: &str = "abcdefghijklmnopqrstuvwxyz1234567890";
+    const MARKS: &str = "-=[]\\";
+    const MORE: &str = ";'`,./";
+    [(0x04, KEYS), (0x2d, MARKS), (0x33, MORE)]
+        .into_iter()
+        .find_map(|(first, keys)| (first..).zip(keys.chars()).find(|(_, k)| *k == c))
+        .map(|(key, _)| key)
 }
 
 /// Keys that do not depend on the layout, by the names in `keys.json`.

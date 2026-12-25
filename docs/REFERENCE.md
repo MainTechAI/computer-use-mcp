@@ -88,13 +88,15 @@ sudo udevadm control --reload
 sudo udevadm trigger /dev/uinput
 ```
 
+Log in on the computer itself, not over SSH: the rule only covers the person at the screen. If you choose your layout with `setxkbmap`, run it again after the server starts, because a newly connected keyboard gets the system's default layout.
+
 To undo it, delete those two files and restart. While either driver is set up, any program you run can use it to type and click, not only this server.
 
 **What is different**
 
-- Typing works like a real keyboard, so only characters on the active layout are possible. Otherwise nothing is typed and the error suggests the clipboard. Caps Lock must be off.
+- Typing works like a real keyboard, so only characters on the active layout are possible. Otherwise nothing is typed and the error suggests the clipboard. Caps Lock must be off. Shortcuts such as Ctrl+C also work on layouts without Latin letters.
 - F13 to F24 and media keys are not available. Scrolling moves in whole notches.
-- The server moves the pointer in small steps and checks where it is. If it does not arrive, for example because a game or virtual machine has captured it, nothing is clicked. At high pointer speeds it can be up to two pixels off.
+- The server moves the pointer in small steps and checks where it is. If it does not arrive, for example because a game or virtual machine has captured it, nothing is clicked. It can end one or two pixels off, mostly at high pointer speeds.
 - On Windows a second `desktop-control` process runs meanwhile. It releases held keys and buttons if the server is killed. If both are killed at once, a held key can stay down until you press it.
 
 The blocklist, allowlist, emergency corner, dry run and window checks work the same. On Windows the server also refuses permission prompts, the lock screen and programs that run with higher privileges than it does, because a driver would otherwise reach them.
