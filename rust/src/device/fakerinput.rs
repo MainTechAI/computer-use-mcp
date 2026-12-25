@@ -17,7 +17,7 @@ use windows_sys::Win32::{
     Devices::{DeviceAndDriverInstallation::*, HumanInterfaceDevice::*},
     Foundation::*,
     Security::*,
-    System::{StationsAndDesktops::*, Threading::*},
+    System::{RemoteDesktop::*, StationsAndDesktops::*, Threading::*},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
@@ -357,6 +357,11 @@ fn check(target: Target) -> Result<()> {
             ours.is_some() && ours == active,
             "Blocked by app policy: a permission prompt or the lock screen is open"
         );
+        // The lock screen starts as a normal window with the user's own rights.
+        ensure!(
+            session_lock() == Some(WTS_SESSIONSTATE_UNLOCK),
+            "Blocked by app policy: the computer is locked"
+        );
         let window = match target {
             Target::Keyboard => GetForegroundWindow(),
             Target::Pointer => {
@@ -374,6 +379,29 @@ fn check(target: Target) -> Result<()> {
                 "Blocked by app policy: this window runs with higher privileges than the server"
             ),
         }
+    }
+}
+
+/// One of the `WTS_SESSIONSTATE` values, or None if Windows does not answer.
+fn session_lock() -> Option<u32> {
+    let (mut info, mut size) = (null_mut(), 0);
+    unsafe {
+        let ok = WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut info,
+            &mut size,
+        );
+        if ok == 0 || info.is_null() {
+            return None;
+        }
+        let state = (size as usize >= size_of::<WTSINFOEXW>())
+            .then(|| info.cast::<WTSINFOEXW>().read_unaligned())
+            .filter(|info| info.Level == 1)
+            .map(|info| info.Data.WTSInfoExLevel1.SessionFlags as u32);
+        WTSFreeMemory(info.cast());
+        state
     }
 }
 
@@ -514,6 +542,11 @@ mod tests {
         assert_eq!(key('/'), Some(0x38.into()));
         assert_eq!(key('\u{1f600}'), None);
         assert_eq!(key('\u{416}'), None);
+    }
+
+    #[test]
+    fn reads_whether_the_session_is_locked() {
+        assert!(session_lock().is_some());
     }
 
     #[test]
