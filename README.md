@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/c5d4b6b1-29fe-491a-a544-b943d8e47949
   <sub>Claude Code tests an app, finds a bug, fixes it and checks again, recorded in real time. The app and its bug were made for this demo. The panel on the left shows the agent's actual messages.</sub>
 </p>
 
-It never shows the text an agent types or copies, only how long it is. Don't want it? Set `COMPUTER_USE_ACTIVITY_WIDGET=false` in the server's environment. The [reference](docs/REFERENCE.md#activity-widget) has the details.
+The card leaves out what the agent types, fills in or copies. It does show the names of buttons and fields and any text the agent waits for, so keep that in mind when you share your screen. Don't want it? Set `COMPUTER_USE_ACTIVITY_WIDGET=false` in the server's environment. The [reference](docs/REFERENCE.md#activity-widget) has the details.
 
 ## Install
 
