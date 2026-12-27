@@ -56,6 +56,32 @@ fn agent_cursor(client: &Client, window: &V) -> Option<u32> {
     }
 }
 
+/// The extended style of the server's activity widget.
+fn activity_widget(client: &Client) -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let mut found = std::ptr::null_mut();
+    loop {
+        let mut pid = 0;
+        unsafe {
+            found = FindWindowExW(
+                std::ptr::null_mut(),
+                found,
+                class.as_ptr(),
+                std::ptr::null(),
+            );
+            if found.is_null() {
+                return None;
+            }
+            GetWindowThreadProcessId(found, &mut pid);
+            let style = GetWindowLongW(found, GWL_EXSTYLE) as u32;
+            if pid == client.pid() && IsWindowVisible(found) != 0 && style & WS_EX_TOPMOST != 0 {
+                return Some(style);
+            }
+        }
+    }
+}
+
 /// The list of an open dropdown in a process.
 fn open_list(pid: u32) -> Option<V> {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -136,6 +162,9 @@ fn background_control_keeps_focus_and_pointer() {
         json!([r#"- Button "Embedded""#, r#"+ Button "Embedded pressed""#])
     );
     assert_eq!(pressed["focusChanged"], false);
+    // Also WS_EX_TOOLWINDOW, which keeps it out of window lists.
+    let widget = activity_widget(&client).expect("No activity widget");
+    assert_eq!(widget & 0x0808_00a0, 0x0808_00a0);
     // WS_EX_NOACTIVATE, WS_EX_LAYERED and WS_EX_TRANSPARENT, but not WS_EX_TOPMOST.
     let style = agent_cursor(&client, &window).expect("No agent cursor above the window");
     assert_eq!(style & 0x0808_0028, 0x0808_0020);

@@ -17,6 +17,8 @@ struct Fixture {
     after: Option<V>,
     reads: Vec<(String, V)>,
     sent: Vec<(String, V)>,
+    /// Steps for the activity widget and how each request ended.
+    steps: Vec<String>,
 }
 #[path = "../tests/common/inspect.rs"]
 mod listing;
@@ -24,6 +26,16 @@ mod listing;
 type Fake = Rc<RefCell<Fixture>>;
 
 impl Driver for Fake {
+    fn show_step(&mut self, agent: &str, app: &str, text: &str) {
+        self.borrow_mut()
+            .steps
+            .push(format!("{agent}/{app}: {text}"));
+    }
+    fn finish_step(&mut self, ok: bool) {
+        self.borrow_mut()
+            .steps
+            .push(if ok { "ok" } else { "failed" }.into());
+    }
     fn call(&mut self, method: &str, p: &V) -> Result<V> {
         let mut f = self.borrow_mut();
         f.reads.push((method.into(), p.clone()));
@@ -87,6 +99,7 @@ fn setup(policy: Policy) -> (Protocol<Fake>, Fake) {
         after: None,
         reads: vec![],
         sent: vec![],
+        steps: vec![],
     }));
     (Protocol::new(f.clone(), policy).unwrap(), f)
 }
@@ -935,4 +948,118 @@ fn tree_explains_empty_and_shallow_results() {
     f.borrow_mut().tree = Some(json!({"elements":[{"role":"Pane","name":"Web","depth":6}]}));
     assert!(text(json!({})).contains("Stopped at maxDepth 6"));
     assert!(!text(json!({"maxDepth":15})).contains("Stopped"));
+}
+
+#[test]
+fn tells_the_user_what_really_happens() {
+    let (mut p, f) = setup(Policy::default());
+    let hello = json!({"clientInfo":{"name":"claude-code","version":"1"}});
+    p.handle(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":hello}));
+    let id = inspect(&mut p, json!({"windowId":"5"}))["controls"][0]["ref"].take();
+    data(
+        &mut p,
+        "background",
+        json!({"windowId":"5","action":"invoke","ref":id}),
+    );
+    data(
+        &mut p,
+        "batch",
+        json!({"screenshotAfter":false,"steps":[
+            {"action":"click","x":5,"y":5,"coordSpace":"screen"},
+            {"action":"type","text":"private words"}
+        ]}),
+    );
+    // The fixture window turned into a password manager.
+    denied(&mut p, "keyboard", json!({"action":"press","key":"a"}));
+    assert_eq!(
+        f.borrow().steps,
+        [
+            "Claude Code/Example: Read the window",
+            "ok",
+            "Claude Code/Example: Press “Apply”",
+            "ok",
+            "Claude Code/: Click",
+            "ok",
+            "Claude Code/Example: Type 13 characters",
+            "ok",
+            "ok",
+            "failed",
+        ]
+    );
+}
+
+#[test]
+fn activity_stays_silent_when_nothing_happens_or_it_is_off() {
+    for policy in [
+        Policy {
+            dry: true,
+            ..Policy::default()
+        },
+        Policy {
+            activity_widget: false,
+            ..Policy::default()
+        },
+    ] {
+        let (mut p, f) = setup(policy);
+        data(&mut p, "keyboard", json!({"action":"press","key":"a"}));
+        data(&mut p, "clipboard", json!({"action":"set","text":"x"}));
+        data(&mut p, "windows", json!({"action":"close","windowId":"5"}));
+        let wait = json!([{"action":"wait","ms":10}]);
+        data(
+            &mut p,
+            "batch",
+            json!({"steps":wait,"screenshotAfter":false}),
+        );
+        assert!(f.borrow().steps.iter().all(|s| s == "ok"));
+    }
+}
+
+#[test]
+fn marks_only_the_step_that_failed() {
+    let (mut p, f) = setup(Policy::default());
+    // Typing turns the fixture into a password manager, so the click is refused.
+    denied(
+        &mut p,
+        "batch",
+        json!({"steps":[
+            {"action":"type","text":"x"},
+            {"action":"click","x":5,"y":5,"coordSpace":"screen"}
+        ]}),
+    );
+    assert_eq!(
+        f.borrow().steps,
+        ["Agent/Example: Type 1 character", "ok", "failed", "failed"]
+    );
+
+    let (mut p, f) = setup(Policy::default());
+    data(
+        &mut p,
+        "wait",
+        json!({"windowId":"5","ms":50,"untilText":"Missing","screenshotAfter":false}),
+    );
+    assert_eq!(
+        f.borrow().steps,
+        ["Agent/Example: Wait for “Missing”", "failed", "ok"]
+    );
+
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().hosted = vec![json!({"pid":9,"processName":"KeePass"})];
+    denied(
+        &mut p,
+        "wait",
+        json!({"windowId":"5","ms":50,"untilText":"Private","screenshotAfter":false}),
+    );
+    assert_eq!(f.borrow().steps, ["failed"]);
+}
+
+#[test]
+fn a_wait_on_a_captured_window_that_became_blocked_is_not_shown() {
+    for wait in [json!({"ms":50}), json!({"ms":50,"untilText":"Private"})] {
+        let (mut p, f) = setup(Policy::default());
+        call(&mut p, "screenshot", json!({"windowId":"5"}));
+        f.borrow_mut().window["title"] = "KeePass".into();
+        f.borrow_mut().steps.clear();
+        denied(&mut p, "wait", wait);
+        assert_eq!(f.borrow().steps, ["failed"]);
+    }
 }
