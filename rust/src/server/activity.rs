@@ -107,7 +107,19 @@ pub(super) fn keyboard(op: &str, p: &V) -> String {
         return format!("Type {}{enter}", characters(&p["text"]));
     }
     let modifiers = p["modifiers"].as_array().into_iter().flatten();
-    let keys = modifiers.chain([&p["key"]]).filter_map(V::as_str);
+    let modifiers: Vec<&str> = modifiers.filter_map(V::as_str).collect();
+    let key = p["key"].as_str().unwrap_or_default();
+    // Single keys can spell out a text. Shortcuts cannot.
+    let shortcut = key.chars().count() == 1 && modifiers.iter().any(|m| *m != "shift");
+    let shown = if shortcut || input::is_named(key) {
+        key
+    } else {
+        "a character key"
+    };
+    let keys = modifiers
+        .into_iter()
+        .filter(|_| shown == key)
+        .chain([shown]);
     let keys: Vec<String> = keys
         .map(|k| match k {
             "ctrl" => "Ctrl".into(),
@@ -116,7 +128,7 @@ pub(super) fn keyboard(op: &str, p: &V) -> String {
             "meta" if cfg!(windows) => "Win".into(),
             "meta" => "Meta".into(),
             k if k.chars().count() == 1 => k.to_uppercase(),
-            k => clean(k, 20),
+            k => k.into(),
         })
         .collect();
     let verb = match op {
@@ -252,6 +264,28 @@ mod tests {
         assert_eq!(
             keyboard("press", &json!({"key":"Tab","repeat":3})),
             "Press Tab 3 times"
+        );
+        for (key, modifiers) in [
+            ("4", json!([])),
+            ("q", json!(["shift"])),
+            ("hunter2", json!(["ctrl"])),
+        ] {
+            for (op, verb) in [
+                ("press", "Press"),
+                ("down", "Hold"),
+                ("hold", "Hold"),
+                ("up", "Release"),
+            ] {
+                assert_eq!(
+                    keyboard(op, &json!({"key":key,"modifiers":modifiers})),
+                    format!("{verb} a character key")
+                );
+            }
+        }
+        assert_eq!(keyboard("down", &json!({"key":"shift"})), "Hold Shift");
+        assert_eq!(
+            keyboard("press", &json!({"key":"F4","modifiers":["alt"]})),
+            "Press Alt+F4"
         );
         assert_eq!(
             mouse("click", &json!({"button":"left","clickCount":5})),

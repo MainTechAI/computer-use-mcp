@@ -113,11 +113,11 @@ The tool checks the target app against your allowlist and blocklist and honors d
 
 ## Activity widget
 
-On Windows a small card in the bottom right corner of the main display shows what the agent is doing. It lists the last four steps with the app they happened in. A yellow dot marks the running step, a green check a finished one and a red cross one that failed or a wait that timed out. The card goes away ten seconds after the last step.
+On Windows a small card in the bottom right corner of the main display shows what the agent is doing. It lists the last four steps with the app they happened in. Repeats of the same step share one line with a count. A yellow dot marks the running step, a green check a finished one and a red cross one that failed or a wait that timed out. A check on a background action means the app accepted it, even if a `verify` condition was not met. The card goes away ten seconds after the last step.
 
 The card only shows things. Clicks go through it, it never takes focus, and the agent's own screenshots leave it out. If several agents work at once, their cards stack, and one agent's card can show up in another agent's screenshot of the whole display.
 
-It shows the names of buttons and fields and the text the agent waits for, but not what the agent types, fills in or copies, only how much. For a launched file or link it shows just the file name or the site. A request that is refused before it reaches an app does not appear, and neither do the actions of a dry run. macOS and Linux do not have the widget yet.
+It shows the names of buttons and fields and the text the agent waits for, but not what the agent types, fills in or copies, only how much. Single character keys are not named either, unless they are part of a shortcut such as Ctrl+S. For a launched file or link it shows just the file name or the site. A request that the safety settings refuse does not appear, and neither do the actions of a dry run. macOS and Linux do not have the widget yet.
 
 ## Waiting, coordinates and diffs
 

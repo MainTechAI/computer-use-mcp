@@ -78,7 +78,9 @@ impl ActivityWidget {
         }
         let (done, wait) = channel();
         if self.0.send(Command::Conceal(done)).is_ok() {
-            let _ = wait.recv_timeout(Duration::from_millis(500));
+            // Returns at once if the thread is gone. A stuck decoration must not
+            // block the agent for good, and it only shows the agent's own steps.
+            let _ = wait.recv_timeout(Duration::from_secs(3));
         }
         Concealed(self.0.clone())
     }

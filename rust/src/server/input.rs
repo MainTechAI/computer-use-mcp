@@ -1,9 +1,17 @@
 use super::*;
 use std::sync::LazyLock;
 
+static KEYS: LazyLock<V> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../keys.json")).unwrap());
+
+/// Whether a normalized key is a known one like Enter or F5 instead of text.
+pub(super) fn is_named(key: &str) -> bool {
+    let function = key.strip_prefix('F').and_then(|n| n.parse::<u8>().ok());
+    function.is_some_and(|n| (1..=24).contains(&n))
+        || (key.chars().count() > 1 && KEYS.as_object().unwrap().values().any(|v| v == key))
+}
+
 fn normalize(s: &str) -> String {
-    static KEYS: LazyLock<V> =
-        LazyLock::new(|| serde_json::from_str(include_str!("../../keys.json")).unwrap());
     let lower = s.to_lowercase();
     if let Some(v) = KEYS[&lower].as_str() {
         return v.into();
@@ -214,7 +222,9 @@ impl<D: Driver> Session<D> {
     fn step(&mut self, a: &V) -> Result<V> {
         match action(a) {
             "wait" => {
-                self.say(&V::Null, &activity::wait(a));
+                if !self.policy.dry {
+                    self.say(&V::Null, &activity::wait(a));
+                }
                 delay(a["ms"].as_u64().unwrap_or_default());
                 Ok(a.clone())
             }

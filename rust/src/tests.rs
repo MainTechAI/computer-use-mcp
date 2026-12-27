@@ -1004,6 +1004,12 @@ fn activity_stays_silent_when_nothing_happens_or_it_is_off() {
         data(&mut p, "keyboard", json!({"action":"press","key":"a"}));
         data(&mut p, "clipboard", json!({"action":"set","text":"x"}));
         data(&mut p, "windows", json!({"action":"close","windowId":"5"}));
+        let wait = json!([{"action":"wait","ms":10}]);
+        data(
+            &mut p,
+            "batch",
+            json!({"steps":wait,"screenshotAfter":false}),
+        );
         assert!(f.borrow().steps.iter().all(|s| s == "ok"));
     }
 }
@@ -1044,4 +1050,16 @@ fn marks_only_the_step_that_failed() {
         json!({"windowId":"5","ms":50,"untilText":"Private","screenshotAfter":false}),
     );
     assert_eq!(f.borrow().steps, ["failed"]);
+}
+
+#[test]
+fn a_wait_on_a_captured_window_that_became_blocked_is_not_shown() {
+    for wait in [json!({"ms":50}), json!({"ms":50,"untilText":"Private"})] {
+        let (mut p, f) = setup(Policy::default());
+        call(&mut p, "screenshot", json!({"windowId":"5"}));
+        f.borrow_mut().window["title"] = "KeePass".into();
+        f.borrow_mut().steps.clear();
+        denied(&mut p, "wait", wait);
+        assert_eq!(f.borrow().steps, ["failed"]);
+    }
 }

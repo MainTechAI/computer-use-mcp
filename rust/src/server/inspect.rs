@@ -285,7 +285,12 @@ impl<D: Driver> Session<D> {
             }
             return Ok(result);
         }
-        self.say(target.unwrap_or(&V::Null), &text);
+        // The outcome depends on the window after the delay, not on this look.
+        match target.map(|w| self.refresh_target(w)) {
+            Some(Ok(current)) => self.say(&current, &text),
+            Some(Err(_)) => {}
+            None => self.say(&V::Null, &text),
+        }
         delay(ms);
         let mut result = json!({"waitedMs":ms});
         if let Some(w) = target {
@@ -314,6 +319,10 @@ impl<D: Driver> Session<D> {
         };
         self.hosted(&w)?;
         if let Some(text) = step {
+            // The window may come from an older capture.
+            if target.is_some() {
+                self.refresh_target(&w)?;
+            }
             self.say(&w, text);
         }
         let p = json!({
