@@ -77,24 +77,34 @@ pub(super) fn mouse(op: &str, p: &V) -> String {
                 (_, 1..) => "down",
                 (_, ..=-1) => "up",
                 (..=-1, _) => "left",
-                _ => "right",
+                (1.., _) => "right",
+                _ => return "Scroll".into(),
             };
             format!("Scroll {direction}")
         }
-        _ => match (p["button"].as_str(), p["clickCount"].as_u64()) {
-            (Some("right"), _) => "Right-click",
-            (Some("middle"), _) => "Middle-click",
-            (_, Some(2)) => "Double-click",
-            (_, Some(3..)) => "Triple-click",
-            _ => "Click",
+        _ => {
+            let click = match p["button"].as_str() {
+                Some("right") => "Right-click",
+                Some("middle") => "Middle-click",
+                _ => "Click",
+            };
+            match p["clickCount"].as_u64() {
+                Some(2) if click == "Click" => "Double-click".into(),
+                Some(n @ 2..) => format!("{click} {n} times"),
+                _ => click.into(),
+            }
         }
-        .into(),
     }
 }
 
 pub(super) fn keyboard(op: &str, p: &V) -> String {
     if op == "type" {
-        return format!("Type {}", characters(&p["text"]));
+        let enter = if p["pressEnter"] == true {
+            " and press Enter"
+        } else {
+            ""
+        };
+        return format!("Type {}{enter}", characters(&p["text"]));
     }
     let modifiers = p["modifiers"].as_array().into_iter().flatten();
     let keys = modifiers.chain([&p["key"]]).filter_map(V::as_str);
@@ -114,7 +124,11 @@ pub(super) fn keyboard(op: &str, p: &V) -> String {
         "up" => "Release",
         _ => "Press",
     };
-    format!("{verb} {}", keys.join("+"))
+    let times = match p["repeat"].as_u64() {
+        Some(n @ 2..) => format!(" {n} times"),
+        _ => String::new(),
+    };
+    format!("{verb} {}{times}", keys.join("+"))
 }
 
 pub(super) fn clipboard(a: &V) -> String {
@@ -139,6 +153,11 @@ pub(super) fn launch(target: &str) -> String {
         Some((_, rest)) => {
             let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
             host.rsplit('@').next().unwrap_or_default()
+        }
+        // Such as mailto: or ms-settings:. A single letter is a drive.
+        None if target.find(':').is_some_and(|at| at > 1) => {
+            let scheme = target.split(':').next().unwrap_or_default();
+            return format!("Open a {} link", clean(scheme, 20));
         }
         None => {
             let path = target.trim_end_matches(['/', '\\']);
@@ -222,6 +241,22 @@ mod tests {
             "Open example.com"
         );
         assert_eq!(launch("/"), "Open an app");
+        assert_eq!(
+            launch("mailto:me@example.com?subject=secret"),
+            "Open a mailto link"
+        );
+        assert_eq!(
+            keyboard("type", &json!({"text":"ab","pressEnter":true})),
+            "Type 2 characters and press Enter"
+        );
+        assert_eq!(
+            keyboard("press", &json!({"key":"Tab","repeat":3})),
+            "Press Tab 3 times"
+        );
+        assert_eq!(
+            mouse("click", &json!({"button":"left","clickCount":5})),
+            "Click 5 times"
+        );
         assert_eq!(
             mouse("scroll", &json!({"deltaX":0,"deltaY":-360})),
             "Scroll up"

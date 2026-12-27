@@ -173,6 +173,7 @@ impl<D: Driver> Session<D> {
         let (cursor, _) = self.check_input()?;
         // Never translate a window image into input for a covering window.
         // Leave an unpositioned button release available even after focus changes.
+        let mut checked = None;
         if a["coordSpace"] != "screen"
             && (op != "up" || dest.is_some())
             && let Some(old) = self.capture_window.clone()
@@ -194,12 +195,13 @@ impl<D: Driver> Session<D> {
                     "Captured window is occluded or unavailable at this point. Use computer_background or take a new screenshot."
                 );
             }
+            checked = Some(old);
         }
         detail["cursor"] = if self.policy.dry {
             dest.unwrap_or(cursor)
         } else {
-            // Without a window capture nobody knows yet which app is there.
-            let window = self.capture_window.clone().unwrap_or_default();
+            // Only the check above tells which app is at that point.
+            let window = checked.unwrap_or_default();
             self.say(&window, &activity::mouse(op, &p));
             if self.policy.agent_cursor {
                 self.driver.mark_pointer();
@@ -229,7 +231,10 @@ impl<D: Driver> Session<D> {
         );
         let mut completed = vec![];
         for (i, step) in steps.iter().enumerate() {
-            let mut result = self.step(step).map_err(|e| {
+            let result = self.step(step);
+            // A later step that is refused must not mark this one as failed.
+            self.driver.finish_step(result.is_ok());
+            let mut result = result.map_err(|e| {
                 anyhow::anyhow!(
                     "{}",
                     json!({"error":e.to_string(),"completedBeforeError":completed})

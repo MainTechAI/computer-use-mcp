@@ -979,7 +979,9 @@ fn tells_the_user_what_really_happens() {
             "Claude Code/Example: Press “Apply”",
             "ok",
             "Claude Code/: Click",
+            "ok",
             "Claude Code/Example: Type 13 characters",
+            "ok",
             "ok",
             "failed",
         ]
@@ -1004,4 +1006,42 @@ fn activity_stays_silent_when_nothing_happens_or_it_is_off() {
         data(&mut p, "windows", json!({"action":"close","windowId":"5"}));
         assert!(f.borrow().steps.iter().all(|s| s == "ok"));
     }
+}
+
+#[test]
+fn marks_only_the_step_that_failed() {
+    let (mut p, f) = setup(Policy::default());
+    // Typing turns the fixture into a password manager, so the click is refused.
+    denied(
+        &mut p,
+        "batch",
+        json!({"steps":[
+            {"action":"type","text":"x"},
+            {"action":"click","x":5,"y":5,"coordSpace":"screen"}
+        ]}),
+    );
+    assert_eq!(
+        f.borrow().steps,
+        ["Agent/Example: Type 1 character", "ok", "failed", "failed"]
+    );
+
+    let (mut p, f) = setup(Policy::default());
+    data(
+        &mut p,
+        "wait",
+        json!({"windowId":"5","ms":50,"untilText":"Missing","screenshotAfter":false}),
+    );
+    assert_eq!(
+        f.borrow().steps,
+        ["Agent/Example: Wait for “Missing”", "failed", "ok"]
+    );
+
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().hosted = vec![json!({"pid":9,"processName":"KeePass"})];
+    denied(
+        &mut p,
+        "wait",
+        json!({"windowId":"5","ms":50,"untilText":"Private","screenshotAfter":false}),
+    );
+    assert_eq!(f.borrow().steps, ["failed"]);
 }

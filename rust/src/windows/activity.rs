@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 /// Agents often think for a few seconds between two steps.
 const LINGER: Duration = Duration::from_secs(10);
 const ROWS: usize = 4;
-/// Finds the widgets of other sessions.
-const TITLE: &str = "desktop-control activity";
 
 // Logical pixels.
 const WIDTH: f64 = 360.0;
@@ -52,7 +50,8 @@ impl ActivityWidget {
     pub fn start() -> Self {
         use_physical_pixels();
         let (commands, receiver) = channel();
-        std::thread::spawn(move || run(&receiver));
+        // Without a thread there is no widget, but the server has to go on.
+        let _ = std::thread::Builder::new().spawn(move || run(&receiver));
         Self(commands)
     }
 
@@ -190,8 +189,7 @@ fn run(commands: &Receiver<Command>) {
 
 struct Card {
     overlay: HWND,
-    /// Several sessions stack their widgets from the bottom up.
-    slot: i32,
+    slot: Slot,
 }
 
 impl Drop for Card {
@@ -224,37 +222,45 @@ fn slot_bottom(slot: i32, work: &RECT, scale: f64) -> i32 {
     work.bottom - (above * scale).round() as i32
 }
 
-/// The lowest slot without a widget of another session.
-fn free_slot(work: &RECT, scale: f64) -> i32 {
-    let title: Vec<u16> = TITLE.encode_utf16().chain([0]).collect();
-    let mut taken = vec![];
-    let mut other = null_mut();
-    loop {
-        let mut r = RECT::default();
+/// A place in the stack that several sessions build from the bottom up. The
+/// named mutex exists in one process at a time and goes away with it.
+struct Slot {
+    index: i32,
+    mutex: HANDLE,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.mutex) };
+    }
+}
+
+impl Slot {
+    fn claim(index: i32) -> Option<Self> {
+        let name = format!("Local\\desktop-control-activity-{index}\0");
+        let name: Vec<u16> = name.encode_utf16().collect();
         unsafe {
-            other = FindWindowExW(null_mut(), other, std::ptr::null(), title.as_ptr());
-            if other.is_null() {
-                break;
-            }
-            if IsWindowVisible(other) != 0 && GetWindowRect(other, &mut r) != 0 {
-                taken.push(r.bottom);
-            }
+            let mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            let taken = GetLastError() == ERROR_ALREADY_EXISTS;
+            let slot = (!mutex.is_null()).then_some(Self { index, mutex });
+            slot.filter(|_| !taken)
         }
     }
-    let fits = |slot: &i32| {
-        slot_bottom(*slot, work, scale) - (height(ROWS) * scale).ceil() as i32 >= work.top
-    };
-    (0..)
-        .take_while(fits)
-        .find(|slot| !taken.contains(&slot_bottom(*slot, work, scale)))
-        .unwrap_or(0)
+
+    /// The lowest free slot. None if the display is full.
+    fn free(work: &RECT, scale: f64) -> Option<Self> {
+        let full = (height(ROWS) * scale).ceil() as i32;
+        (0..)
+            .take_while(|i| slot_bottom(*i, work, scale) - full >= work.top)
+            .find_map(Self::claim)
+    }
 }
 
 impl Card {
     fn new() -> Option<Self> {
         let (work, scale) = main_display()?;
-        let slot = free_slot(&work, scale);
-        let overlay = overlay::create(TITLE, POINT::default());
+        let slot = Slot::free(&work, scale)?;
+        let overlay = overlay::create(POINT::default());
         (!overlay.is_null()).then_some(Self { overlay, slot })
     }
 
@@ -263,7 +269,7 @@ impl Card {
         let picture = render(log, scale)?;
         overlay::paint(self.overlay, picture.width, picture.height, &picture.pixels)?;
         let right = work.right - (MARGIN * scale).round() as i32;
-        let bottom = slot_bottom(self.slot, &work, scale);
+        let bottom = slot_bottom(self.slot.index, &work, scale);
         unsafe {
             SetWindowPos(
                 self.overlay,
@@ -280,8 +286,12 @@ impl Card {
 
     fn conceal(&self) {
         unsafe {
-            if SetWindowDisplayAffinity(self.overlay, WDA_EXCLUDEFROMCAPTURE) == 0 {
+            let mut affinity = WDA_NONE;
+            SetWindowDisplayAffinity(self.overlay, WDA_EXCLUDEFROMCAPTURE);
+            GetWindowDisplayAffinity(self.overlay, &mut affinity);
+            if affinity != WDA_EXCLUDEFROMCAPTURE {
                 // Before Windows 10 2004 it has to disappear for the user too.
+                SetWindowDisplayAffinity(self.overlay, WDA_NONE);
                 ShowWindow(self.overlay, SW_HIDE);
             }
             DwmFlush();
@@ -316,6 +326,7 @@ impl Picture {
         let (width, height) = (size(width), size(height));
         let (ink, ink_bits) =
             unsafe { MemoryBitmap::alloc(null_mut(), width as i32, height as i32)? };
+        unsafe { ink_bits.write_bytes(0, width * height * 4) };
         Ok(Self {
             width,
             height,
@@ -471,6 +482,15 @@ mod tests {
         // A retry of a failed step stays visible as a step of its own.
         step(&mut log, "e");
         assert_eq!(log.steps[3].count, 1);
+    }
+
+    #[test]
+    fn a_slot_belongs_to_one_card() {
+        // Far above any slot that a running server could use.
+        let slot = Slot::claim(9000).unwrap();
+        assert!(Slot::claim(9000).is_none());
+        drop(slot);
+        assert!(Slot::claim(9000).is_some());
     }
 
     #[test]

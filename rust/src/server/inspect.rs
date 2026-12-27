@@ -277,10 +277,15 @@ impl<D: Driver> Session<D> {
     pub(super) fn wait(&mut self, a: &V, target: Option<&V>) -> Result<V> {
         let ms = a["ms"].as_u64().context("Missing duration")?;
         validate_condition(a)?;
-        self.say(target.unwrap_or(&V::Null), &activity::wait(a));
+        let text = activity::wait(a);
         if a["untilText"].is_string() {
-            return self.wait_for_condition(target, a, ms);
+            let result = self.wait_for_condition(target, a, ms, Some(&text))?;
+            if result["matched"] != true {
+                self.driver.finish_step(false);
+            }
+            return Ok(result);
         }
+        self.say(target.unwrap_or(&V::Null), &text);
         delay(ms);
         let mut result = json!({"waitedMs":ms});
         if let Some(w) = target {
@@ -290,7 +295,14 @@ impl<D: Driver> Session<D> {
         Ok(result)
     }
 
-    pub(super) fn wait_for_condition(&mut self, target: Option<&V>, c: &V, ms: u64) -> Result<V> {
+    /// The step is text for the user if the wait is not part of another one.
+    pub(super) fn wait_for_condition(
+        &mut self,
+        target: Option<&V>,
+        c: &V,
+        ms: u64,
+        step: Option<&str>,
+    ) -> Result<V> {
         let query = required(c, "untilText")?.trim();
         let absent = c["absent"] == true;
         self.driver.prepare()?;
@@ -301,6 +313,9 @@ impl<D: Driver> Session<D> {
             None => self.active_target()?,
         };
         self.hosted(&w)?;
+        if let Some(text) = step {
+            self.say(&w, text);
+        }
         let p = json!({
             "windowId":w["id"], "query":query, "maxElements":100,
             "maxDepth":15, "requireComplete":absent

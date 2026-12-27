@@ -4,13 +4,13 @@ use capture::MemoryBitmap;
 
 /// Null if there is no desktop to show it on. A tool window is left out of the
 /// taskbar and of our own window lists.
-pub(super) fn create(title: &str, at: POINT) -> HWND {
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+pub(super) fn create(at: POINT) -> HWND {
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
     unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-            wide("STATIC").as_ptr(),
-            wide(title).as_ptr(),
+            class.as_ptr(),
+            std::ptr::null(),
             WS_POPUP,
             at.x,
             at.y,

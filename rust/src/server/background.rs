@@ -164,8 +164,12 @@ impl<D: Driver> Session<D> {
         let mut result = json!({"windowId":target["id"],"ref":id,"action":op,"dispatched":true,"focusChanged":focus,"cursorChanged":moved});
         // A failed observation must never turn a dispatched action into a retry.
         if let Some(v) = verify {
-            match self.wait_for_condition(Some(&target), v, v["timeoutMs"].as_u64().unwrap_or(3000))
-            {
+            match self.wait_for_condition(
+                Some(&target),
+                v,
+                v["timeoutMs"].as_u64().unwrap_or(3000),
+                None,
+            ) {
                 Ok(check) => {
                     result["verified"] = check["matched"].clone();
                     result["timedOut"] = (check["matched"] != true).into();

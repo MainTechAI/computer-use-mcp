@@ -158,7 +158,7 @@ impl Drop for Shown {
 
 impl Shown {
     fn new(target: HWND, offset: POINT, at: POINT) -> Option<Self> {
-        let overlay = overlay::create("", at);
+        let overlay = overlay::create(at);
         (!overlay.is_null()).then(|| Self {
             overlay,
             scale: 0.0,
