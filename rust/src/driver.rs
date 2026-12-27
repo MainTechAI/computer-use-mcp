@@ -11,6 +11,10 @@ pub trait Driver {
     fn point_at(&mut self, _params: &V) {}
     /// Mark the real pointer while the agent moves it. Also only decoration.
     fn mark_pointer(&mut self) {}
+    /// Tell the user what the agent does now. The previous step is over then.
+    fn show_step(&mut self, _agent: &str, _app: &str, _text: &str) {}
+    /// The request ended. Does nothing if it showed no step.
+    fn finish_step(&mut self, _ok: bool) {}
     fn call(&mut self, method: &str, params: &V) -> Result<V>;
 }
 
@@ -100,7 +104,7 @@ pub use worker::Desktop;
 #[cfg(windows)]
 mod worker {
     use super::*;
-    use crate::windows::cursor::AgentCursor;
+    use crate::windows::{activity::ActivityWidget, cursor::AgentCursor};
     use anyhow::{bail, ensure};
     use serde_json::json;
     use std::io::{BufRead, BufReader, Write};
@@ -117,6 +121,7 @@ mod worker {
     pub struct Desktop {
         worker: Option<Worker>,
         cursor: Option<AgentCursor>,
+        activity: Option<ActivityWidget>,
     }
 
     impl Desktop {
@@ -147,14 +152,29 @@ mod worker {
                 .follow_pointer();
         }
 
+        fn show_step(&mut self, agent: &str, app: &str, text: &str) {
+            self.activity
+                .get_or_insert_with(ActivityWidget::start)
+                .show(agent, app, text);
+        }
+
+        fn finish_step(&mut self, ok: bool) {
+            if let Some(activity) = &self.activity {
+                activity.finish(ok);
+            }
+        }
+
         fn call(&mut self, method: &str, params: &V) -> Result<V> {
-            // The agent should see the desktop, not its own cursor on top of it.
-            if method == "screenshot"
-                && params["windowId"].is_null()
-                && let Some(cursor) = &self.cursor
-            {
+            // The agent should see the desktop, not its own cursor or widget.
+            let desktop = method == "screenshot" && params["windowId"].is_null();
+            if desktop && let Some(cursor) = &self.cursor {
                 cursor.hide();
             }
+            let _uncaptured = self
+                .activity
+                .as_ref()
+                .filter(|_| desktop)
+                .map(ActivityWidget::keep_out_of_captures);
             if let Some(result) = crate::windows::call(method, params) {
                 return result;
             }

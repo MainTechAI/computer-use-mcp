@@ -137,6 +137,7 @@ impl<D: Driver> Session<D> {
         p["windowId"] = target["id"].clone();
         p.as_object_mut().unwrap().remove("diff");
         self.hosted(&target)?;
+        self.say(&target, "Read the window");
         let tree = self.driver.call("getUiTree", &p)?;
         check_observation(&tree, &target)?;
         let compatible = self
@@ -276,6 +277,7 @@ impl<D: Driver> Session<D> {
     pub(super) fn wait(&mut self, a: &V, target: Option<&V>) -> Result<V> {
         let ms = a["ms"].as_u64().context("Missing duration")?;
         validate_condition(a)?;
+        self.say(target.unwrap_or(&V::Null), &activity::wait(a));
         if a["untilText"].is_string() {
             return self.wait_for_condition(target, a, ms);
         }

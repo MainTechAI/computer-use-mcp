@@ -97,8 +97,9 @@ impl<D: Driver> Session<D> {
                 _ => bail!("Unknown keyboard action"),
             }
         };
-        self.check_input()?;
+        let (_, window) = self.check_input()?;
         if !self.policy.dry {
+            self.say(&window, &activity::keyboard(op, &p));
             self.driver.call(method, &p)?;
         }
         Ok(detail)
@@ -169,7 +170,7 @@ impl<D: Driver> Session<D> {
             }
             _ => bail!("Unsupported mouse action"),
         };
-        let cursor = self.check_input()?;
+        let (cursor, _) = self.check_input()?;
         // Never translate a window image into input for a covering window.
         // Leave an unpositioned button release available even after focus changes.
         if a["coordSpace"] != "screen"
@@ -197,6 +198,9 @@ impl<D: Driver> Session<D> {
         detail["cursor"] = if self.policy.dry {
             dest.unwrap_or(cursor)
         } else {
+            // Without a window capture nobody knows yet which app is there.
+            let window = self.capture_window.clone().unwrap_or_default();
+            self.say(&window, &activity::mouse(op, &p));
             if self.policy.agent_cursor {
                 self.driver.mark_pointer();
             }
@@ -208,6 +212,7 @@ impl<D: Driver> Session<D> {
     fn step(&mut self, a: &V) -> Result<V> {
         match action(a) {
             "wait" => {
+                self.say(&V::Null, &activity::wait(a));
                 delay(a["ms"].as_u64().unwrap_or_default());
                 Ok(a.clone())
             }

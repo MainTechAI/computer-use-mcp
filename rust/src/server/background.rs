@@ -138,6 +138,7 @@ impl<D: Driver> Session<D> {
             "Action '{op}' unsupported by this control"
         );
         p["key"] = control["key"].clone();
+        let text = activity::control(op, control, &a["text"]);
         if op == "setValue" {
             p["text"] = a["text"].clone();
         }
@@ -147,6 +148,7 @@ impl<D: Driver> Session<D> {
         if self.policy.dry {
             return Ok(json!({"windowId":target["id"],"ref":id,"action":op,"dryRun":true}));
         }
+        self.say(&target, &text);
         let view = self.view(&target);
         if self.policy.agent_cursor {
             self.driver.point_at(&p);
@@ -213,6 +215,7 @@ impl<D: Driver> Session<D> {
     fn inspect(&mut self, target: V, p: &V) -> Result<V> {
         let mut p = p.clone();
         p["hosted"] = self.hosted(&target)?;
+        self.say(&target, "Read the window");
         let response = self.driver.call("background", &p)?;
         let query = non_empty(&p["query"]);
         let roles: Vec<&str> = p["roles"]

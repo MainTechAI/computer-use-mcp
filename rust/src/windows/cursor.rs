@@ -4,7 +4,6 @@
 //! windows in front of the target still cover it.
 //! While the agent uses the real pointer, the picture follows that instead.
 use super::*;
-use capture::MemoryBitmap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -159,24 +158,7 @@ impl Drop for Shown {
 
 impl Shown {
     fn new(target: HWND, offset: POINT, at: POINT) -> Option<Self> {
-        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        // A tool window is left out of the taskbar and of our own window lists.
-        let overlay = unsafe {
-            CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                class.as_ptr(),
-                std::ptr::null(),
-                WS_POPUP,
-                at.x,
-                at.y,
-                1,
-                1,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                std::ptr::null(),
-            )
-        };
+        let overlay = overlay::create("", at);
         (!overlay.is_null()).then(|| Self {
             overlay,
             scale: 0.0,
@@ -204,12 +186,7 @@ impl Shown {
 
     /// Draw the current position. False once the cursor should disappear.
     fn frame(&mut self) -> bool {
-        unsafe {
-            let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
-                DispatchMessageW(&msg);
-            }
-        }
+        overlay::pump();
         let elapsed = self.since.elapsed();
         if self.target.is_null() {
             let Some(at) = pointer().filter(|_| elapsed < FOLLOW) else {
@@ -376,33 +353,7 @@ fn shrink(source: &Picture, scale: f64) -> Picture {
 
 fn draw(overlay: HWND, scale: f64) -> Result<()> {
     let image = shrink(&picture()?, scale);
-    let size = SIZE {
-        cx: image.width as i32,
-        cy: image.height as i32,
-    };
-    let blend = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        BlendFlags: 0,
-        SourceConstantAlpha: 255,
-        AlphaFormat: AC_SRC_ALPHA as u8,
-    };
-    unsafe {
-        let (memory, bits) = MemoryBitmap::alloc(null_mut(), size.cx, size.cy)?;
-        std::ptr::copy_nonoverlapping(image.pixels.as_ptr(), bits, image.pixels.len());
-        let ok = UpdateLayeredWindow(
-            overlay,
-            null_mut(),
-            std::ptr::null(),
-            &size,
-            memory.dc,
-            &POINT::default(),
-            0,
-            &blend,
-            ULW_ALPHA,
-        );
-        ensure!(ok != 0, "Could not draw the agent cursor");
-    }
-    Ok(())
+    overlay::paint(overlay, image.width, image.height, &image.pixels)
 }
 
 #[cfg(test)]
