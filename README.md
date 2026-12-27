@@ -18,6 +18,8 @@ https://github.com/user-attachments/assets/0fc5ae5c-c1c7-4427-9e6c-f62b4981e9c3
 
 It can also work in the background. The agent uses one window while you keep your mouse and keyboard in another. On Windows it even gets its own cursor.
 
+It works with Claude, Codex, Gemini, T3 Code and anything else that can run a local MCP server.
+
 ## See what it's doing
 
 On Windows a small card in the corner of your screen lists the agent's last few steps and the app each one happened in. Clicks go right through it, and it goes away ten seconds after the last step. If several agents are at work, each gets its own card.
@@ -29,8 +31,6 @@ https://github.com/user-attachments/assets/c5d4b6b1-29fe-491a-a544-b943d8e47949
 </p>
 
 It never shows the text an agent types or copies, only how long it is. Don't want it? Set `COMPUTER_USE_ACTIVITY_WIDGET=false` in the server's environment. The [reference](docs/REFERENCE.md#activity-widget) has the details.
-
-It works with Claude, Codex, Gemini, T3 Code and anything else that can run a local MCP server.
 
 ## Install
 
