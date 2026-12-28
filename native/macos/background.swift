@@ -160,7 +160,8 @@ while next < queue.count {
         emit(["dispatched": true])
     }
 }
-if action == "tree" { emit(["window": window, "elements": controls, "truncated": truncated || (request["requireComplete"] as? Bool == true && incompleteRead)]) }
+if request["requireComplete"] as? Bool == true && incompleteRead { truncated = true }
+if action == "tree" { emit(["window": window, "elements": controls, "truncated": truncated]) }
 guard action == "inspect" else { fail("Stale or unavailable AX control. Inspect again.") }
 emit(["controls": controls, "truncated": truncated, "totalControls": total, "matchedControls": matched,
       "availableRoles": available])

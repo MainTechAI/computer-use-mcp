@@ -62,7 +62,7 @@ The server's instructions only mention the tools you offer. A misspelled tool na
 
 **Models without vision.** Leave out `screenshot` and `zoom`. Without `computer_screenshot` the server sends no pictures after an action either.
 
-**Small mistakes.** Small models often send `"100"` for a number, `null` for an option they skip or the name of a control in place of its ref. The server accepts these when only one reading is possible, and otherwise says what to correct. A control name has to match exactly one control in a complete list, ignoring case.
+**Small mistakes.** Small models often send `"100"` for a number, `null` for an option they skip or the name of a control in place of its ref. The server accepts these when only one reading is possible, and otherwise says what to correct. A control name has to match, ignoring case, exactly one control that supports the action, in a complete list.
 
 On Windows, Gemma 4 E2B and E4B filled in and saved a small test form in the background with those two tools and Ollama's default 4,096 tokens. E2B did the same in LM Studio. LFM 2.5 2.6B got there in Ollama too, but pressed Save three times. Expect mistakes from models this small, and try them on something harmless first.
 

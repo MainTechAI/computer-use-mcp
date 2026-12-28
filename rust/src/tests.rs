@@ -930,8 +930,12 @@ fn accepts_a_name_that_means_one_control() {
     assert_eq!(keys, ["k3", "k4", "k3"]);
 
     let args = json!({"windowId":5,"action":"setValue","ref":"Name","value":"Ann"});
-    data(&mut p, "background", args);
-    assert_eq!(f.borrow_mut().sent.pop().unwrap().1["text"], "Ann");
+    let whole = json!(args.to_string());
+    let number = json!({"windowId":5,"action":"setValue","ref":"Name","value":5});
+    for (args, sent) in [(args, "Ann"), (whole, "Ann"), (number, "5")] {
+        data(&mut p, "background", args);
+        assert_eq!(f.borrow_mut().sent.pop().unwrap().1["text"], sent);
+    }
 
     // Two of them, part of a name, the wrong kind, or nothing: list the refs.
     for args in [
@@ -950,6 +954,31 @@ fn accepts_a_name_that_means_one_control() {
         );
         assert!(said.contains("with a ref from the list"), "{said}");
     }
+    // A name can start with the ref of another control.
+    let id = done["ref"].as_str().unwrap();
+    f.borrow_mut().controls = Some(json!({"controls":[
+        {"key":"k3","role":"Button","name":"Save","actions":["invoke"]},
+        {"key":"k7","role":"Button","name":format!("{id} later"),"actions":["invoke"]},
+        {"key":"k8","role":"Button","name":"abc12","actions":["invoke"]}
+    ]}));
+    for (args, key) in [
+        (json!({"query":format!("{id} later")}), "k7"),
+        (json!({"ref":id}), "k3"),
+        (json!({"query":"abc12"}), "k8"),
+    ] {
+        data(&mut p, "background", act(args));
+        assert_eq!(f.borrow_mut().sent.pop().unwrap().1["key"], key);
+    }
+    // An old ref is not a name, even if a control is called that.
+    denied(&mut p, "background", act(json!({"ref":"abc12"})));
+
+    // A control that replaced one with the same name is the only one now.
+    f.borrow_mut().controls = Some(json!({"controls":[
+        {"key":"new","role":"Button","name":"Save","actions":["invoke"]}
+    ]}));
+    data(&mut p, "background", act(json!({"query":"Save"})));
+    assert_eq!(f.borrow_mut().sent.pop().unwrap().1["key"], "new");
+
     // The rest of a long or unfinished list could hold a second one.
     f.borrow_mut().controls.as_mut().unwrap()["truncated"] = true.into();
     denied(&mut p, "background", act(json!({"ref":"Save"})));
@@ -967,6 +996,39 @@ fn names_of_controls_do_not_decide_the_kind_of_error() {
     let result = call(&mut p, "background", args);
     assert!(text(&result).contains("App policy failsafe"));
     assert_eq!(result["structuredContent"]["error"]["code"], "stale_ref");
+    // The same goes for a name the agent sent.
+    f.borrow_mut().controls = Some(json!({"controls":[
+        {"key":"a","role":"Button","name":"App policy","actions":["invoke"]},
+        {"key":"b","role":"Button","name":"App policy","actions":["invoke"]}
+    ]}));
+    let args = json!({"windowId":"5","action":"invoke","query":"App policy"});
+    let result = call(&mut p, "background", args);
+    assert_eq!(result["isError"], true);
+    assert_ne!(
+        result["structuredContent"]["error"]["code"],
+        "policy_denied"
+    );
+}
+
+#[test]
+fn instructions_name_only_offered_tools() {
+    let says = |tools: &[&str]| {
+        let policy = Policy {
+            tools: tools.iter().map(|t| format!("computer_{t}")).collect(),
+            ..Policy::default()
+        };
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}});
+        let hello = setup(policy).0.handle(request).unwrap();
+        hello["result"]["instructions"].as_str().unwrap().to_owned()
+    };
+    assert!(says(&[]).contains("to computer_mouse or computer_batch. This moves"));
+    let mouse = says(&["screenshot", "mouse"]);
+    assert!(mouse.contains("to computer_mouse. This moves") && !mouse.contains("batch"));
+    // Whatever takes over the user's input comes with the request to ask first.
+    for tools in [&["screenshot", "batch"][..], &["background", "keyboard"]] {
+        assert!(says(tools).contains("ask before switching"));
+    }
+    assert!(!says(&["windows", "background"]).contains("ask before switching"));
 }
 
 #[test]

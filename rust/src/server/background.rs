@@ -49,6 +49,15 @@ fn actions(c: &V) -> impl Iterator<Item = &str> {
     list.filter_map(V::as_str)
 }
 
+/// Three letters and a number, see `new_ref`.
+fn looks_like_ref(id: &str) -> bool {
+    let first = id.split_whitespace().next().unwrap_or(id);
+    let number = first.trim_start_matches(|c: char| c.is_ascii_lowercase());
+    first.len() - number.len() == 3
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+}
+
 fn matches_filter(c: &V, query: Option<&str>, roles: &[&str]) -> bool {
     let role = c["role"].as_str().unwrap_or_default();
     (roles.is_empty() || roles.iter().any(|r| r.eq_ignore_ascii_case(role)))
@@ -120,13 +129,20 @@ impl<D: Driver> Session<D> {
             return self.inspect(target, &p);
         }
 
-        let wanted = non_empty(&a["ref"]).or(non_empty(&a["query"]));
-        let known = wanted
-            .with_context(|| format!("Missing ref. {op} needs the ref of a control."))
-            .and_then(|id| self.known(id, window_id, &target));
+        let known = match non_empty(&a["ref"]) {
+            Some(id) => self.known(id, window_id, &target),
+            None => Err(anyhow::anyhow!(
+                "Missing ref. {op} needs the ref of a control."
+            )),
+        };
         let (id, control) = match known {
             Ok(found) => found,
-            Err(e) => self.by_name(e, op, wanted, &target)?,
+            Err(e) => {
+                // A ref that is out of date must not turn into a name.
+                let name = non_empty(&a["ref"]).filter(|id| !looks_like_ref(id));
+                let name = name.or(non_empty(&a["query"]));
+                self.by_name(e, op, name, &target)?
+            }
         };
         let actions: Vec<&str> = actions(&control).collect();
         ensure!(
@@ -197,11 +213,14 @@ impl<D: Driver> Session<D> {
             same_target(&snap.target, target),
             "Target window changed since the last inspection (or ref belongs to a different window). Inspect this window again."
         );
-        // Some models repeat the whole line of a control instead of its ref.
+        // Some models repeat the line of a control instead of its ref. A name can
+        // start with the ref of another control, so compare the rest as well.
+        let id = id.trim();
         let first = id.split_whitespace().next().unwrap_or(id);
-        let known = snap.refs.get(first).with_context(|| {
-            format!("Unknown ref '{id}' for this window. Inspect this window again.")
-        })?;
+        let known = snap.refs.get(first);
+        let known = known
+            .filter(|r| first == id || line(first, &r.control).starts_with(id))
+            .context("Unknown ref for this window. Inspect this window again.")?;
         ensure!(
             Instant::now() < known.expires,
             "Background ref expired (refs are valid for 60 seconds). Inspect this window again."
@@ -219,14 +238,15 @@ impl<D: Driver> Session<D> {
         target: &V,
     ) -> Result<(String, V)> {
         for query in name.map(Some).into_iter().chain([None]) {
-            let mut p = json!({"window":target,"action":"inspect","maxControls":40});
+            let mut p =
+                json!({"window":target,"action":"inspect","maxControls":40,"requireComplete":true});
             if let Some(query) = query {
                 p["query"] = query.into();
             }
-            let list = self.driver.prepare();
-            let Ok(V::String(list)) = list.and_then(|()| self.inspect(target.clone(), &p)) else {
-                break;
-            };
+            self.driver.prepare()?;
+            let started = Instant::now();
+            let list = self.inspect(target.clone(), &p)?;
+            let list = list.as_str().unwrap_or_default();
             let has = |note: &str| list.contains(&format!("\n{note}"));
             if let Some(name) = query
                 && !has("More: ")
@@ -235,7 +255,11 @@ impl<D: Driver> Session<D> {
             {
                 let window_id = target["id"].as_str().unwrap_or_default();
                 let refs = self.snapshots.get(window_id).into_iter();
-                let mut found = refs.flat_map(|s| &s.refs).filter(|(_, r)| {
+                // Earlier refs stay valid, but may stand for controls that are gone.
+                let listed = refs
+                    .flat_map(|s| &s.refs)
+                    .filter(|(_, r)| r.expires >= started + REF_LIFETIME);
+                let mut found = listed.filter(|(_, r)| {
                     let same = r.control["name"].as_str().map(str::to_lowercase);
                     same == Some(name.to_lowercase()) && actions(&r.control).any(|a| a == op)
                 });

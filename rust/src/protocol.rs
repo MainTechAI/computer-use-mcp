@@ -8,26 +8,29 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
 use std::io::{self, BufRead, Read, Write};
 
-/// Sent to every client on connection, so agents need no extra setup. A line is
-/// left out if a tool it names is not offered.
-const INSTRUCTIONS: [(&[&str], &str); 4] = [
-    (
-        &[],
-        "See and operate native desktop apps on this computer. Prefer dedicated browser or mobile tools when the client has them.",
-    ),
-    (
-        &["computer_windows", "computer_background"],
-        "To act in one window while the user keeps working: computer_windows list, computer_background inspect, then act by ref and read changes.",
-    ),
-    (
-        &["computer_screenshot", "computer_mouse"],
-        "Otherwise take a computer_screenshot and pass its (x, y) coordinates to computer_mouse or computer_batch. This moves the user's own pointer, so ask before switching to it from background control.",
-    ),
-    (
-        &[],
-        "Never enter credentials. Confirm with the user before purchases, sending messages, deleting data or changing security settings. Check the current state before repeating an action that failed.",
-    ),
-];
+/// Sent to every client on connection, so agents need no extra setup. It names
+/// only the tools that are offered.
+fn instructions(policy: &Policy) -> String {
+    let offered = |tools: &[&'static str]| -> Vec<&'static str> {
+        let tools = tools.iter().copied();
+        tools.filter(|t| policy.offers(t)).collect()
+    };
+    let mut lines = vec![
+        "See and operate native desktop apps on this computer. Prefer dedicated browser or mobile tools when the client has them.".to_owned(),
+    ];
+    if offered(&["computer_windows", "computer_background"]).len() == 2 {
+        lines.push("To act in one window while the user keeps working: computer_windows list, computer_background inspect, then act by ref and read changes.".into());
+    }
+    let pointer = offered(&["computer_mouse", "computer_batch"]).join(" or ");
+    let input = offered(&["computer_mouse", "computer_keyboard", "computer_batch"]).join(" or ");
+    if policy.offers("computer_screenshot") && !pointer.is_empty() {
+        lines.push(format!("Otherwise take a computer_screenshot and pass its (x, y) coordinates to {pointer}. This moves the user's own pointer, so ask before switching to it from background control."));
+    } else if !input.is_empty() {
+        lines.push(format!("Using {input} takes over the user's own pointer or keyboard, so ask before switching to it from background control."));
+    }
+    lines.push("Never enter credentials. Confirm with the user before purchases, sending messages, deleting data or changing security settings. Check the current state before repeating an action that failed.".into());
+    lines.join("\n")
+}
 
 pub struct Protocol<D> {
     session: Session<D>,
@@ -151,13 +154,9 @@ impl<D: Driver> Protocol<D> {
             }
             validators.push(Arguments::new(schema)?);
         }
-        let lines = INSTRUCTIONS
-            .iter()
-            .filter(|(t, _)| t.iter().all(|t| policy.offers(t)));
-        let lines: Vec<_> = lines.map(|(_, line)| *line).collect();
         Ok(Self {
             tools,
-            instructions: lines.join("\n"),
+            instructions: instructions(&policy),
             validators,
             session: Session::new(driver, policy),
         })
@@ -176,14 +175,15 @@ impl<D: Driver> Protocol<D> {
         if args.is_null() {
             args = json!({});
         }
+        self.validators[i].tidy(&mut args);
         // The natural guess for an action called setValue.
         if args["action"] == "setValue"
             && args["text"].is_null()
             && let Some(value) = args.as_object_mut().and_then(|a| a.remove("value"))
         {
             args["text"] = value;
+            self.validators[i].tidy(&mut args);
         }
-        self.validators[i].tidy(&mut args);
         if let Some(problem) = self.validators[i].problem(&args) {
             anyhow::bail!("Invalid {name} arguments at {problem}");
         }
