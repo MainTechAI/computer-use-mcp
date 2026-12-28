@@ -185,7 +185,8 @@ impl Device for Virtual {
 
     fn modifiers_down(&mut self) -> Result<bool> {
         let used = ModMask::SHIFT | ModMask::CONTROL | ModMask::M1 | ModMask::M4 | ModMask::M5;
-        Ok(u16::from(self.state()?.base_mods) & u16::from(used) != 0)
+        // This includes a key that Sticky Keys keeps down for the next one.
+        Ok(u16::from(self.state()?.mods) & u16::from(used) != 0)
     }
 
     fn attached(&mut self) -> Result<()> {

@@ -405,7 +405,7 @@ impl<U: Device> Input<U> {
         while self.device.modifiers_down()? {
             ensure!(
                 Instant::now() < deadline,
-                "Shift, Ctrl, Alt or Meta is held down, so nothing was typed. Keys the agent held are released now. If it still fails, the user is holding one"
+                "Shift, Ctrl, Alt or Meta is held down, so nothing was typed. Keys the agent held are released now. If it still fails, the user is holding one or has Sticky Keys on"
             );
             pause(10);
         }

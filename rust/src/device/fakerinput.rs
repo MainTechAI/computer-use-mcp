@@ -512,6 +512,31 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_release_keeps_the_other_process_ready() {
+        // Any program that waits for its input to end can stand in for it.
+        let guard = Command::new("sort")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn();
+        let works = || OpenOptions::new().write(true).open("NUL").unwrap();
+        let mut device = Virtual {
+            control: works(),
+            state: State::default(),
+            guard: Guard(guard.unwrap()),
+            held: false,
+            unsure: false,
+        };
+        device.send(Event::Key(0xe0, true)).unwrap();
+        device.send(Event::Button(Button::Left, true)).unwrap();
+        device.control = File::open("NUL").unwrap(); // Cannot be written to.
+        device.send(Event::Key(0xe0, false)).unwrap_err();
+        device.control = works();
+        device.send(Event::Button(Button::Left, false)).unwrap();
+        assert!(!device.state.held());
+        assert!(device.held, "Ctrl may still be down");
+    }
+
+    #[test]
     fn splits_long_scrolls_and_limits_held_keys() {
         let mut state = State::default();
         let turns = |reports: Vec<Report>| -> Vec<i8> {
