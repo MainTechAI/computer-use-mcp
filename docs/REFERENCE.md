@@ -101,7 +101,7 @@ To undo it, delete those two files and restart. While either driver is set up, a
 - The server moves the pointer in small steps and checks where it is. If it does not arrive, for example because a game or virtual machine has captured it, nothing is clicked. It can end one or two pixels off, mostly at high pointer speeds.
 - On Windows a second `desktop-control` process runs meanwhile. It releases held keys and buttons if the server is killed. If both are killed at once, a held key can stay down until you press it.
 
-The blocklist, allowlist, emergency corner, dry run and window checks work the same. On Windows the server also refuses to type, click or scroll in permission prompts, on the lock screen and in programs that run with higher privileges than it does, because a driver would otherwise reach them. It can still move the pointer over them.
+The blocklist, allowlist, emergency corner, dry run and window checks work the same. On Windows the server also refuses to type, click or scroll in permission prompts, on the lock screen and in programs that run with higher privileges than it does, because a driver would otherwise reach them. It can still move the pointer over them. These refusals show up as failed steps in the [activity widget](#activity-widget).
 
 This is for compatibility only. The virtual devices use their own names and IDs and do not hide that input is automated. Anti-cheat software may flag or block such drivers, and using them can break a game's rules.
 
