@@ -1,0 +1,36 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="AI Input" Manufacturer="MainTechAI" Version="1.0.0" Language="1033"
+           UpgradeCode="C2C71766-CAA6-4D68-A44E-444838458463" Scope="perMachine">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of AI Input is already installed." />
+    <Property Id="EXISTING_ROOT">
+      <RegistrySearch Id="AiInputDevice" Root="HKLM" Bitness="always64" Type="raw"
+                      Key="SYSTEM\CurrentControlSet\Enum\ROOT\MAINTECHAI_AIINPUT\0000" Name="HardwareID" />
+    </Property>
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT EXISTING_ROOT"
+            Message="Uninstall the existing AI Input driver before installing this package." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="AiInputFolder" Name="AI Input">
+        <Component Id="AiInput" Guid="9A9D9772-D74C-47A0-B065-3812C74E4346" Bitness="always64">
+          <File Id="Setup" Source="AI Input.exe" KeyPath="yes" />
+          <File Source="AIInput.inf" />
+          <File Source="AIInput.dll" />
+          <File Source="AIInput.cat" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Driver">
+      <ComponentRef Id="AiInput" />
+    </Feature>
+    <CustomAction Id="InstallDriver" FileRef="Setup" ExeCommand="install" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RemoveDriver" FileRef="Setup" ExeCommand="uninstall" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="UndoInstall" FileRef="Setup" ExeCommand="uninstall" Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UndoRemoval" FileRef="Setup" ExeCommand="install" Execute="rollback" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="UndoInstall" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="InstallDriver" After="UndoInstall" Condition="NOT Installed" />
+      <Custom Action="UndoRemoval" Before="RemoveDriver" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RemoveDriver" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

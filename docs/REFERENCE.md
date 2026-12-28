@@ -83,7 +83,8 @@ Some software ignores the input that programs normally send, such as certain rem
 
 | OS | Driver | Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | [FakerInput](https://github.com/Ryochan7/FakerInput) 0.1.x | MIT licensed, signed, runs in user mode. Its author archived the project in December 2025, so don't expect fixes. |
+| Windows 11 x64 | [AI Input](../native/windows/driver/README.md) | Our user-mode driver. Tested in a Windows 11 VM. The source build is unsigned. Windows 10 build 19041 and later is a build target, still untested on Windows 10. |
+| Windows 10/11 x64 | [FakerInput](https://github.com/Ryochan7/FakerInput) 0.1.x | Older signed option. Its author archived it in December 2025. |
 | Linux X11 | uinput, part of the kernel | Needs access to `/dev/uinput`. Wayland, Xvfb and VNC displays are not supported. |
 | macOS | None | The available driver only takes commands from root. |
 
@@ -95,7 +96,11 @@ Some software ignores the input that programs normally send, such as certain rem
 
 `computer_status` then has an `input` entry with the name of the driver behind it, whether it is ready and the reason if not. To check without an agent, set the variable in a terminal and run `desktop-control --check`. If the driver is missing or fails, mouse and keyboard actions return an error. The server never switches back to normal input on its own.
 
-**Install on Windows.** Create a restore point first. Then download the MSI from the [FakerInput releases](https://github.com/Ryochan7/FakerInput/releases) and check that it is signed by Ryodigi Solutions LLC:
+**AI Input on Windows.** Use a signed release of `AI Input.msi` when available. Check the publisher and signature, open the MSI, and approve the administrator prompt. Close MCP clients before removing **AI Input** under **Settings → Apps**. Do not install an unsigned build or a test certificate on your PC. See [building and signing](../native/windows/driver/README.md) for the release requirements.
+
+The server tries AI Input first. If it is installed but busy, disabled, broken or incompatible, the action fails. Only an absent AI Input device allows the server to try FakerInput. Restart your MCP client after changing drivers.
+
+**FakerInput on Windows.** Create a restore point first. Download the MSI from the [FakerInput releases](https://github.com/Ryochan7/FakerInput/releases) and check that it is signed by Ryodigi Solutions LLC.
 
 ```powershell
 Get-AuthenticodeSignature .\FakerInput_Setup_0.1.1_x64.msi | Format-List Status, SignerCertificate
@@ -115,7 +120,9 @@ sudo udevadm trigger /dev/uinput
 
 Log in on the computer itself, not over SSH: the rule only covers the person at the screen. If you choose your layout with `setxkbmap`, run it again once `computer_status` in your agent says the input is ready. The server connects its keyboard only then, and a new keyboard gets the system's default layout. `desktop-control --check` does not help here, because it uses a keyboard of its own.
 
-To undo it, delete those two files and restart. While either driver is set up, any program you run can use it to type and click, not only this server.
+To undo it, delete those two files and restart.
+
+Other programs can also use these drivers. AI Input accepts one client at a time in the active local console session, at medium integrity or higher. That includes other ordinary programs you run. FakerInput has no such session restriction. The server's safety checks only apply to actions sent through the server.
 
 **What is different**
 
@@ -123,7 +130,8 @@ To undo it, delete those two files and restart. While either driver is set up, a
 - F13 to F24 and media keys are not available. Scrolling moves in whole notches.
 - If a mouse or keyboard action fails or is refused, everything the agent held down is released.
 - The server moves the pointer in small steps and checks where it is. If it does not arrive, for example because a game or virtual machine has captured it, nothing is clicked. It can end one or two pixels off, mostly at high pointer speeds.
-- On Windows a second `desktop-control` process runs meanwhile. It releases held keys and buttons if the server is killed. If both are killed at once, a held key can stay down until you press it.
+- Windows maps absolute HID mouse positions to the primary display. On other displays, including ones left of or above it, the server uses relative moves and checks the actual cursor position.
+- AI Input releases keys and buttons when the server closes its handle or dies. Only FakerInput needs a second `desktop-control` process for this. Killing both processes can leave a key held until you press it.
 
 The blocklist, allowlist, emergency corner, dry run and window checks work the same. On Windows the server also refuses to type, click or scroll in permission prompts, on the lock screen and in programs that run with higher privileges than it does, because a driver would otherwise reach them. It can still move the pointer over them, but not while it holds a mouse button. These refusals show up as failed steps in the [activity widget](#activity-widget).
 

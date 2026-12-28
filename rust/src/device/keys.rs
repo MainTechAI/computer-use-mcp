@@ -1,4 +1,4 @@
-//! Keys named by their USB HID usage, which FakerInput reports directly.
+//! Keys named by their USB HID usage, which both Windows drivers report directly.
 
 pub type Key = u8;
 pub const ENTER: Key = 0x28;

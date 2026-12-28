@@ -42,13 +42,17 @@ Compared in December 2026 for the optional `COMPUTER_USE_INPUT=driver` mode. The
 
 | Option | Decision |
 | --- | --- |
-| [FakerInput](https://github.com/Ryochan7/FakerInput) (Windows) | **Used.** MIT, user mode (UMDF), with its own device IDs. Version 0.1.1 has a valid, timestamped signature. Archived after that release. |
+| [AI Input](../native/windows/driver/README.md) (Windows) | **Preferred when installed.** Our UMDF 2 driver owns one client handle and releases held input on cleanup. A public release still needs signing. |
+| [FakerInput](https://github.com/Ryochan7/FakerInput) (Windows) | **Used only when AI Input is absent.** MIT, user mode (UMDF), with its own device IDs. Version 0.1.1 has a valid, timestamped signature. Archived after that release. |
 | [Interception](https://github.com/oblitum/Interception) (Windows) | Rejected. Last release in 2017, non-commercial terms for the driver, needs a restart, and it filters the user's real keyboard and mouse. Windows now [stops trusting](https://support.microsoft.com/en-US/Windows/Hardware/Drivers/the-windows-driver-policy) old kernel drivers that Microsoft did not sign. |
 | [libvirtualhid](https://github.com/LizardByte/libvirtualhid) (Windows) | Rejected. Well maintained, but its Windows driver needs a paid licence and is not open source. Absolute positions still use the normal API. |
 | [HIDMaestro](https://github.com/hifihedgehog/HIDMaestro) (Windows) | Rejected. It copies the identity of real devices and adds its own root certificate to the computer. |
-| Own driver with Microsoft's [Virtual HID Framework](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/virtual-hid-framework--vhf-) (Windows) | Rejected for now. It means maintaining and signing a driver. |
 | [uinput](https://docs.kernel.org/input/uinput.html) (Linux) | **Used on X11.** Part of the kernel, which removes the devices when the server ends. On Wayland the server cannot tell which window gets the input, so its app checks would not hold. |
 | [Karabiner's virtual HID device](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (macOS) | Rejected. Maintained, signed and public domain, but it only accepts root processes. An agent's input server should not run as root. |
+
+Microsoft's [VHF overview](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/virtual-hid-framework--vhf-) still describes kernel mode only. The [VHF_CONFIG reference](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/vhf/ns-vhf-_vhf_config) documents the UMDF file handle, and the WDK ships `VhfUm.lib`. This works in the Windows 11 VM. A [HID minidriver](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/minidriver-operations) like vhidmini2 would leave client opens and closes to HIDClass. With VHF the driver owns its control interface and can release input on file cleanup.
+
+We tested absolute HID reports with a second display on either side. [Windows maps them to the primary display](https://learn.microsoft.com/en-us/windows/win32/gdi/multiple-monitor-applications-on-different-systems). Both Windows drivers use relative reports and cursor feedback elsewhere. There is no switch to the normal input API.
 
 ---
 
