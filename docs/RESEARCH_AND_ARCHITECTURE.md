@@ -37,7 +37,7 @@
    - Block password manager windows by default (`1password`, `bitwarden`, `keepass`, `dashlane`, `lastpass`, `credentialuibroker`).
    - Support an emergency **failsafe corner** (`(0,0)`), explicit app allowlists, and `dryRun` verification mode.
 
-### Driver-level input
+### AI input (driver level)
 Compared in December 2026 for the optional `COMPUTER_USE_INPUT=driver` mode. The server never bundles or downloads a driver.
 
 | Option | Decision |

@@ -144,8 +144,14 @@ impl Guard {
 pub fn release_when_orphaned() -> Result<()> {
     if holding_at_end(std::io::stdin().lock()) {
         let (mut control, state) = (connect()?, State::default());
-        write(&mut control, &state.keyboard())?;
-        write(&mut control, &state.mouse(0, 0, 0, 0))?;
+        // Nobody else will do it, so keep trying, and do both either way.
+        let mut release = |report: Report| {
+            let mut tries = (0..20).map(|_| write(&mut control, &report));
+            tries.find(Result::is_ok).context("The driver took no more")
+        };
+        let keyboard = release(state.keyboard());
+        release(state.mouse(0, 0, 0, 0))??;
+        keyboard??;
     }
     Ok(())
 }
@@ -219,9 +225,9 @@ fn connect() -> Result<File> {
             _ => {}
         }
     }
-    let (control, version) = control.zip(version).context(
-        "It is not installed or not running. See \"Driver-level input\" in docs/REFERENCE.md",
-    )?;
+    let (control, version) = control
+        .zip(version)
+        .context("It is not installed or not running. See \"AI input\" in docs/REFERENCE.md")?;
     let mut feature = [0u8; REPORT];
     feature[0] = 0x42;
     let version = OpenOptions::new()
@@ -249,6 +255,8 @@ pub struct Virtual {
     state: State,
     guard: Guard,
     held: bool,
+    /// A report failed, so something may be down that `state` says is up.
+    unsure: bool,
 }
 
 impl Virtual {
@@ -270,11 +278,18 @@ impl Device for Virtual {
             state: State::default(),
             guard: Guard::start()?,
             held: false,
+            unsure: false,
         })
     }
 
     fn check(&mut self, target: Target) -> Result<()> {
         check(target)
+    }
+
+    fn modifiers_down(&mut self) -> Result<bool> {
+        let keys = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN];
+        let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.into()) } < 0;
+        Ok(keys.into_iter().any(down))
     }
 
     fn cursor(&mut self) -> Result<(i32, i32)> {
@@ -309,9 +324,11 @@ impl Device for Virtual {
             self.note(true)?;
         }
         for report in reports {
-            write(&mut self.control, &report)?;
+            let sent = write(&mut self.control, &report);
+            self.unsure |= sent.is_err();
+            sent?;
         }
-        self.note(self.state.held())
+        self.note(self.unsure || self.state.held())
     }
 }
 
@@ -368,6 +385,13 @@ fn check(target: Target) -> Result<()> {
                 let mut at = POINT::default();
                 ensure!(GetCursorPos(&mut at) != 0, "Cannot read cursor");
                 GetAncestor(WindowFromPoint(at), GA_ROOT)
+            }
+            Target::Point(x, y) => {
+                let window = WindowFromPoint(POINT { x, y });
+                if window.is_null() {
+                    return Ok(()); // Between displays, where the pointer cannot go.
+                }
+                GetAncestor(window, GA_ROOT)
             }
         };
         let mut pid = 0;

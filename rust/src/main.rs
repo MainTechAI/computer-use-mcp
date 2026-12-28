@@ -94,7 +94,7 @@ fn main() -> Result<()> {
             println!("{summary:#}");
             ensure!(
                 mode == "--probe" || summary["input"]["ready"] != false,
-                "The input driver is not ready"
+                "AI input is not ready"
             );
         }
         _ => bail!("Unknown argument. Use --help"),

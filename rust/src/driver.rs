@@ -15,6 +15,8 @@ pub trait Driver {
     fn input_status(&mut self) -> Option<V> {
         None
     }
+    /// Let go of everything the agent still holds down.
+    fn release_input(&mut self) {}
     /// Show where the agent is about to act. Decoration only, so it cannot fail.
     fn point_at(&mut self, _params: &V) {}
     /// Mark the real pointer while the agent moves it. Also only decoration.

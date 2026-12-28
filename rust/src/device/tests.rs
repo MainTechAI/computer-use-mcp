@@ -7,6 +7,9 @@ use std::cell::RefCell;
 
 struct World {
     missing: bool,
+    detached: bool,
+    /// The user holds Shift on another keyboard.
+    shift: bool,
     window: V,
     at: (f64, f64),
     /// Pixels per count, as set by the user's pointer speed.
@@ -27,6 +30,8 @@ struct World {
 thread_local! {
     static WORLD: RefCell<World> = RefCell::new(World {
         missing: false,
+        detached: false,
+        shift: false,
         window: json!({"id":"5","pid":14,"processName":"Example","title":"Test"}),
         at: (100.0, 100.0),
         speed: 1.0,
@@ -102,6 +107,14 @@ impl Device for Mock {
         let refused = world(|w| w.refused == Some(target));
         ensure!(!refused, "Blocked by app policy: permission prompt");
         Ok(())
+    }
+    fn attached(&mut self) -> Result<()> {
+        ensure!(!world(|w| w.detached), "Another session is in front");
+        Ok(())
+    }
+    fn modifiers_down(&mut self) -> Result<bool> {
+        let modifier = |e: &Event| matches!(e, Event::Key(0xe0..=0xe7, _));
+        Ok(world(|w| w.shift || w.held().iter().any(modifier)))
     }
     fn cursor(&mut self) -> Result<(i32, i32)> {
         Ok(world(|w| w.cursor()))
@@ -222,7 +235,7 @@ fn a_missing_driver_is_reported_and_never_replaced_by_normal_input() {
         ),
     ] {
         let text = fails(&mut p, name, args);
-        assert!(text.contains("Mock input driver is not ready"), "{text}");
+        assert!(text.contains("AI input is not ready"), "{text}");
         assert!(text.contains("input_driver_failed") && !text.contains("secret"));
     }
     // Only input needs the driver.
@@ -405,10 +418,82 @@ fn releases_held_keys_and_buttons_on_errors_and_exit() {
 }
 fn ok_or_failed(p: &mut Mcp, args: V) {
     let (ok, text) = call(p, "keyboard", args);
-    assert!(
-        ok || text.contains("Mock input driver failed: unplugged"),
-        "{text}"
+    assert!(ok || text.contains("AI input failed: unplugged"), "{text}");
+}
+
+#[test]
+fn lets_go_when_the_next_input_is_refused() {
+    let mut p = start(Policy::default());
+    let down = json!({"action":"down","key":"ctrl"});
+    ok(&mut p, "keyboard", down.clone());
+    ok(&mut p, "mouse", json!({"action":"down"}));
+    // Only failed input counts. The agent may look around while it holds keys.
+    fails(
+        &mut p,
+        "windows",
+        json!({"action":"focus","windowId":"none"}),
     );
+    assert_eq!(world(|w| w.held().len()), 2);
+    world(|w| w.window["processName"] = "KeePassXC".into());
+    fails(&mut p, "keyboard", json!({"action":"up","key":"ctrl"}));
+    assert_eq!(world(|w| w.held()), []);
+
+    world(|w| w.window["processName"] = "Example".into());
+    ok(&mut p, "keyboard", down);
+    world(|w| w.detached = true);
+    fails(&mut p, "keyboard", json!({"action":"up","key":"ctrl"}));
+    assert_eq!(world(|w| w.held()), []);
+}
+
+#[test]
+fn never_drops_something_on_a_protected_window() {
+    let mut p = start(Policy::default());
+    world(|w| w.refused = Some(Target::Point(300, 40)));
+    let args = json!({"action":"drag","fromX":10,"fromY":10,"toX":300,"toY":40,"durationMs":10,"steps":4,"coordSpace":"screen"});
+    assert!(fails(&mut p, "mouse", args).contains("policy_denied"));
+    let (at, held) = world(|w| (w.cursor(), w.held()));
+    assert!(at.0 > 200 && at.0 < 300, "{at:?}");
+    assert_eq!(held, []);
+    // Without a button held, the pointer may still pass.
+    let args = json!({"action":"move","x":300,"y":40,"coordSpace":"screen"});
+    ok(&mut p, "mouse", args);
+}
+
+#[test]
+fn sends_nothing_while_the_desktop_does_not_listen() {
+    let mut p = start(Policy::default());
+    ok(&mut p, "mouse", json!({"action":"click"}));
+    world(|w| (w.detached = true, w.sent.clear()));
+    let status = ok(&mut p, "status", json!({}))["input"].take();
+    assert_eq!(status["ready"], false);
+    assert!(status["error"].as_str().unwrap().contains("in front"));
+    let args = json!({"action":"move","x":500,"y":500,"coordSpace":"screen"});
+    let text = fails(&mut p, "mouse", args);
+    assert!(text.contains("input_driver_failed"), "{text}");
+    assert_eq!(world(|w| w.sent.clone()), []);
+    // It is the same device when the user comes back.
+    world(|w| w.detached = false);
+    ok(&mut p, "mouse", json!({"action":"click"}));
+    assert_eq!(world(|w| w.opened), 1);
+}
+
+#[test]
+fn a_wrong_key_name_is_not_a_driver_problem() {
+    let mut p = start(Policy::default());
+    let text = fails(&mut p, "keyboard", json!({"action":"press","key":"nokey"}));
+    assert!(!text.contains("input_driver_failed"), "{text}");
+}
+
+#[test]
+fn types_nothing_while_a_modifier_is_down() {
+    let mut p = start(Policy::default());
+    let args = json!({"action":"type","text":"a"});
+    ok(&mut p, "keyboard", json!({"action":"down","key":"shift"}));
+    assert!(fails(&mut p, "keyboard", args.clone()).contains("nothing was typed"));
+    ok(&mut p, "keyboard", args.clone());
+    world(|w| (w.sent.clear(), w.shift = true));
+    fails(&mut p, "keyboard", args);
+    assert_eq!(world(|w| w.sent.clone()), []);
 }
 
 #[test]

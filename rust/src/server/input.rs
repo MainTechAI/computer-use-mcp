@@ -73,6 +73,22 @@ fn scroll(a: &V) -> (i32, i32) {
 
 impl<D: Driver> Session<D> {
     pub(super) fn keyboard(&mut self, a: &V) -> Result<V> {
+        let result = self.keyboard_action(a);
+        self.release_if_failed(result)
+    }
+    pub(super) fn mouse(&mut self, a: &V) -> Result<V> {
+        let result = self.mouse_action(a);
+        self.release_if_failed(result)
+    }
+    /// If input is refused, the agent may not get to release what it holds.
+    fn release_if_failed(&mut self, result: Result<V>) -> Result<V> {
+        if result.is_err() {
+            self.driver.release_input();
+        }
+        result
+    }
+
+    fn keyboard_action(&mut self, a: &V) -> Result<V> {
         let op = action(a);
         let mut detail = json!({"action":op,"dryRun":self.policy.dry});
         let (method, p) = if op == "type" {
@@ -113,7 +129,7 @@ impl<D: Driver> Session<D> {
         Ok(detail)
     }
 
-    pub(super) fn mouse(&mut self, a: &V) -> Result<V> {
+    fn mouse_action(&mut self, a: &V) -> Result<V> {
         let op = action(a);
         let status = if op == "drag" || op == "move" || a["x"].is_number() || a["y"].is_number() {
             self.read("getStatus")?

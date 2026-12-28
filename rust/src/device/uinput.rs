@@ -31,7 +31,7 @@ fn uinput_error(e: std::io::Error) -> anyhow::Error {
         ErrorKind::PermissionDenied => "This user may not open /dev/uinput".into(),
         _ => format!("Could not create the virtual devices: {e}"),
     };
-    anyhow::anyhow!("{reason}. See \"Driver-level input\" in docs/REFERENCE.md")
+    anyhow::anyhow!("{reason}. See \"AI input\" in docs/REFERENCE.md")
 }
 
 fn create(
@@ -53,7 +53,7 @@ impl Virtual {
     /// The X server's own number for one of the devices, while it listens to it.
     /// It stops listening when the user switches to another login or console, and
     /// then a driver's input would go there.
-    fn attached(&self, name: &str) -> Result<Option<u16>> {
+    fn id(&self, name: &str) -> Result<Option<u16>> {
         let list = self
             .x
             .xinput_xi_query_device(xinput::Device::ALL)?
@@ -66,13 +66,13 @@ impl Virtual {
     }
 
     fn ready(&self) -> Result<bool> {
-        Ok(self.attached(&self.names[0])?.is_some() && self.attached(&self.names[1])?.is_some())
+        Ok(self.id(&self.names[0])?.is_some() && self.id(&self.names[1])?.is_some())
     }
 
     fn keymap(&self) -> Result<Keymap> {
         let id = self
-            .attached(&self.names[0])?
-            .context("The desktop no longer sees the virtual keyboard")?;
+            .id(&self.names[0])?
+            .context("The desktop no longer sees the AI input keyboard")?;
         // The layout belongs to the keyboard, the active group to the session.
         let none = xkb::MapPart::from(0u16);
         let map = self
@@ -146,8 +146,8 @@ impl Device for Virtual {
         ensure!(xkb.supported, "The X server has no XKB");
 
         // The process ID keeps two sessions from mistaking each other's devices.
-        let names = ["keyboard", "mouse"]
-            .map(|kind| format!("desktop-control virtual {kind} {}", std::process::id()));
+        let names =
+            ["keyboard", "mouse"].map(|kind| format!("AI input {kind} {}", std::process::id()));
         let keyboard = create(&names[0], keys::codes().map(KeyCode::new).collect(), None);
         let mouse = create(
             &names[1],
@@ -180,6 +180,15 @@ impl Device for Virtual {
     }
 
     fn check(&mut self, _: Target) -> Result<()> {
+        self.attached()
+    }
+
+    fn modifiers_down(&mut self) -> Result<bool> {
+        let used = ModMask::SHIFT | ModMask::CONTROL | ModMask::M1 | ModMask::M4 | ModMask::M5;
+        Ok(u16::from(self.state()?.base_mods) & u16::from(used) != 0)
+    }
+
+    fn attached(&mut self) -> Result<()> {
         ensure!(
             self.ready()?,
             "This desktop no longer receives the virtual devices. The user may have switched to another session"
