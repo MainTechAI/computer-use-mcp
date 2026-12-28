@@ -13,7 +13,7 @@ mod tests;
 mod unsupported;
 
 #[cfg(windows)]
-#[path = "device/fakerinput.rs"]
+#[path = "device/windows.rs"]
 pub mod native;
 #[cfg(target_os = "linux")]
 #[path = "device/uinput.rs"]
@@ -73,6 +73,13 @@ impl From<Key> for Stroke {
 pub trait Device: Sized {
     const NAME: &'static str;
     fn open() -> Result<Self>;
+    fn name(&self) -> &'static str {
+        Self::NAME
+    }
+    /// Leave an exclusive device available to other clients between actions.
+    fn exclusive(&self) -> bool {
+        false
+    }
     /// A driver reaches places the normal input API is kept out of, such as a
     /// permission prompt. Refuse those before anything is pressed.
     fn check(&mut self, target: Target) -> Result<()>;
@@ -83,6 +90,14 @@ pub trait Device: Sized {
     /// Whether anyone holds Shift, Ctrl, Alt or Meta, the user included.
     fn modifiers_down(&mut self) -> Result<bool>;
     fn cursor(&mut self) -> Result<(i32, i32)>;
+    /// Two points on either side of a display boundary, when needed.
+    fn crossing(&self, _from: (i32, i32), _to: (i32, i32)) -> Option<[(i32, i32); 2]> {
+        None
+    }
+    /// Never accept a near miss on another display.
+    fn same_display(&self, _at: (i32, i32), _to: (i32, i32)) -> bool {
+        true
+    }
     /// Move straight to a point if the device can. The caller checks the result.
     fn jump(&mut self, _to: (i32, i32)) -> Result<()> {
         Ok(())
@@ -127,6 +142,14 @@ impl<D, U: Device> DeviceInput<D, U> {
         }
         Ok(self.input.as_mut().unwrap())
     }
+
+    fn close_if_idle(&mut self) {
+        if self.input.as_ref().is_some_and(|input| {
+            input.broken || (input.held.is_empty() && input.device.exclusive())
+        }) {
+            self.input = None;
+        }
+    }
 }
 
 impl<D: Driver, U: Device> Driver for DeviceInput<D, U> {
@@ -139,18 +162,20 @@ impl<D: Driver, U: Device> Driver for DeviceInput<D, U> {
     }
     fn input_status(&mut self) -> Option<V> {
         let mut state = json!({"mode":"driver","driver":U::NAME,"ready":true});
-        if let Err(error) = self.input() {
-            state["ready"] = false.into();
-            state["error"] = error.to_string().into();
+        match self.input() {
+            Ok(input) => state["driver"] = input.device.name().into(),
+            Err(error) => {
+                state["ready"] = false.into();
+                state["error"] = error.to_string().into();
+            }
         }
+        self.close_if_idle();
         Some(state)
     }
     fn release_input(&mut self) {
         if let Some(input) = &mut self.input {
             input.release_all();
-            if input.broken {
-                self.input = None;
-            }
+            self.close_if_idle();
         }
     }
     fn point_at(&mut self, params: &V) {
@@ -169,12 +194,8 @@ impl<D: Driver, U: Device> Driver for DeviceInput<D, U> {
         match method {
             "mouseMove" | "mouseClick" | "mouseDown" | "mouseUp" | "mouseDrag" | "mouseScroll"
             | "typeText" | "keyPress" | "keyDown" | "keyUp" | "keyHold" => {
-                let input = self.input()?;
-                let result = input.call(method, params);
-                if input.broken {
-                    // Connect again next time, but never repeat this action.
-                    self.input = None;
-                }
+                let result = self.input()?.call(method, params);
+                self.close_if_idle();
                 result
             }
             _ => self.desktop.call(method, params),
@@ -454,20 +475,57 @@ impl<U: Device> Input<U> {
         Ok(())
     }
 
-    /// A mouse only reports how far it moved, and the system scales that by the
-    /// user's pointer speed. Watch the real pointer and correct until it is on
-    /// the target. That also proves the driver works before anything is clicked.
     fn move_to(&mut self, to: (i32, i32)) -> Result<()> {
-        const CLOSE: i32 = 2; // A fast pointer speed can step over single pixels.
-        const PATIENCE: u32 = 8;
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut at = self.device.cursor()?;
         if at == to {
             return Ok(());
         }
         // Dropping something is input too, so stay out of protected windows.
-        if self.held.iter().any(|e| matches!(e, Event::Button(..))) {
+        let dragging = self.held.iter().any(|e| matches!(e, Event::Button(..)));
+        if dragging {
             self.device.check(Target::Point(to.0, to.1))?;
+        }
+        let mut crossing = self.device.crossing(at, to);
+        // Acceleration can carry the pointer back over the boundary. Allow
+        // one crossing, including when both points started on the same display.
+        loop {
+            if let Some(points) = crossing {
+                for point in points {
+                    if dragging {
+                        self.device.check(Target::Point(point.0, point.1))?;
+                    }
+                    at = self.move_segment(at, point, deadline)?;
+                }
+                if dragging {
+                    self.device.check(Target::Point(to.0, to.1))?;
+                }
+            }
+            at = self.move_segment(at, to, deadline)?;
+            if at == to || self.device.same_display(at, to) {
+                return Ok(());
+            }
+            let retry = self.device.crossing(at, to);
+            ensure!(
+                crossing.is_none() && retry.is_some(),
+                "AI input could not cross to the target display. Nothing was pressed there"
+            );
+            crossing = retry;
+        }
+    }
+
+    /// Windows and X11 scale relative reports by the user's pointer speed.
+    /// Check the real cursor before sending a click.
+    fn move_segment(
+        &mut self,
+        mut at: (i32, i32),
+        to: (i32, i32),
+        deadline: Instant,
+    ) -> Result<(i32, i32)> {
+        const CLOSE: i32 = 2; // A fast pointer speed can step over single pixels.
+        const PATIENCE: u32 = 8;
+        if at == to {
+            return Ok(at);
         }
         let jumped = self.device.jump(to);
         self.broken |= jumped.is_err();
@@ -482,7 +540,7 @@ impl<U: Device> Input<U> {
             } else {
                 stuck += 1;
             }
-            if off <= CLOSE && stuck >= PATIENCE {
+            if stuck >= PATIENCE && (off <= CLOSE || self.device.crossing(at, to).is_some()) {
                 break;
             }
             ensure!(
@@ -506,7 +564,7 @@ impl<U: Device> Input<U> {
                 speed = (moved / length(sent.0, sent.1)).clamp(0.25, 8.0);
             }
         }
-        Ok(())
+        Ok(at)
     }
 
     /// Wait briefly for a report to reach the pointer.

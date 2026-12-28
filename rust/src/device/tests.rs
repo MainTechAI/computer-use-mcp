@@ -7,6 +7,7 @@ use std::cell::RefCell;
 
 struct World {
     missing: bool,
+    exclusive: bool,
     detached: bool,
     /// The user holds Shift on another keyboard.
     shift: bool,
@@ -16,6 +17,7 @@ struct World {
     speed: f64,
     displays: Vec<(i32, i32, i32, i32)>,
     jumps: bool,
+    crossing: bool,
     caps: bool,
     cyrillic: bool,
     refused: Option<Target>,
@@ -30,6 +32,7 @@ struct World {
 thread_local! {
     static WORLD: RefCell<World> = RefCell::new(World {
         missing: false,
+        exclusive: false,
         detached: false,
         shift: false,
         window: json!({"id":"5","pid":14,"processName":"Example","title":"Test"}),
@@ -37,6 +40,7 @@ thread_local! {
         speed: 1.0,
         displays: vec![(0, 0, 1920, 1080), (-1600, 200, 0, 1100)],
         jumps: false,
+        crossing: false,
         caps: false,
         cyrillic: false,
         refused: None,
@@ -96,6 +100,16 @@ impl World {
 struct Mock;
 impl Device for Mock {
     const NAME: &'static str = "Mock";
+    fn exclusive(&self) -> bool {
+        world(|w| w.exclusive)
+    }
+    fn name(&self) -> &'static str {
+        if self.exclusive() {
+            "Exclusive"
+        } else {
+            Self::NAME
+        }
+    }
     fn open() -> Result<Self> {
         world(|w| {
             ensure!(!w.missing, "It is not installed");
@@ -118,6 +132,12 @@ impl Device for Mock {
     }
     fn cursor(&mut self) -> Result<(i32, i32)> {
         Ok(world(|w| w.cursor()))
+    }
+    fn crossing(&self, from: (i32, i32), to: (i32, i32)) -> Option<[(i32, i32); 2]> {
+        (world(|w| w.crossing) && from.0 >= 0 && to.0 < 0).then_some([(0, 500), (to.0, 500)])
+    }
+    fn same_display(&self, at: (i32, i32), to: (i32, i32)) -> bool {
+        !world(|w| w.crossing) || (at.0 < 0) == (to.0 < 0)
     }
     fn jump(&mut self, to: (i32, i32)) -> Result<()> {
         world(|w| {
@@ -217,6 +237,32 @@ const LEFT_CLICK: [Event; 2] = [
 ];
 
 #[test]
+fn an_exclusive_device_is_free_between_actions_but_kept_while_holding() {
+    world(|w| w.exclusive = true);
+    let mut driver = DeviceInput::<Screen, Mock>::new(Screen);
+    assert_eq!(driver.input_status().unwrap()["driver"], "Exclusive");
+    assert!(driver.input.is_none());
+    driver.prepare_input().unwrap();
+    driver.call("keyDown", &json!({"key":"ctrl"})).unwrap();
+    driver.call("mouseDown", &json!({})).unwrap();
+    driver.call("keyUp", &json!({"key":"ctrl"})).unwrap();
+    driver.input_status().unwrap();
+    assert!(driver.input.is_some());
+    driver.call("mouseUp", &json!({})).unwrap();
+    assert!(driver.input.is_none());
+    assert_eq!(world(|w| w.opened), 2);
+    driver.prepare_input().unwrap();
+    driver.release_input();
+    assert!(driver.input.is_none());
+    driver.call("keyDown", &json!({"key":"ctrl"})).unwrap();
+    driver
+        .call("keyPress", &json!({"key":"invalid"}))
+        .unwrap_err();
+    assert!(driver.input.is_none());
+    assert!(world(|w| w.held().is_empty()));
+}
+
+#[test]
 fn a_missing_driver_is_reported_and_never_replaced_by_normal_input() {
     world(|w| w.missing = true);
     let mut p = start(Policy::default());
@@ -284,6 +330,36 @@ fn reaches_the_target_on_every_display_at_any_pointer_speed() {
             }
         }
     }
+}
+
+#[test]
+fn one_pixel_off_is_too_far_on_the_wrong_display() {
+    for (from, x) in [(0.0, -1), (-1.0, 0)] {
+        world(|w| {
+            w.at = (from, 500.0);
+            w.crossing = true;
+            w.speed = 0.0;
+        });
+        let mut p = start(Policy::default());
+        let args = json!({"action":"click","x":x,"y":500,"coordSpace":"screen"});
+        let text = fails(&mut p, "mouse", args);
+        assert!(text.contains("could not cross"));
+        assert!(world(|w| w.presses().is_empty()));
+    }
+}
+
+#[test]
+fn a_drag_checks_the_display_crossing_before_moving() {
+    world(|w| {
+        w.crossing = true;
+        w.refused = Some(Target::Point(0, 500));
+    });
+    let mut p = start(Policy::default());
+    ok(&mut p, "mouse", json!({"action":"down"}));
+    let args = json!({"action":"move","x":-300,"y":400,"coordSpace":"screen"});
+    assert!(fails(&mut p, "mouse", args).contains("permission prompt"));
+    assert_eq!(world(|w| w.cursor()), (100, 100));
+    assert_eq!(world(|w| w.presses()), LEFT_CLICK);
 }
 
 #[test]
