@@ -81,6 +81,8 @@ Background mode needs an app that supports accessibility tools. Many do. A few s
 
 For everything else the agent uses your real mouse and keyboard, so you'll see your pointer move.
 
+A few programs ignore that kind of input, such as some remote desktop and virtual machine apps. For those you can turn on [driver-level input](docs/REFERENCE.md#driver-level-input). It's off by default and needs a driver you install yourself.
+
 ## Staying safe
 
 You're giving an agent real control of your computer, so keep an eye on it. The server runs on your machine, but whatever the agent looks at, screenshots included, goes to the AI service you use.

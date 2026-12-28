@@ -139,7 +139,7 @@ impl<D: Driver> Session<D> {
     fn check_input(&mut self) -> Result<(V, V)> {
         // Check the foreground *after* potentially slow worker initialization.
         if !self.policy.dry {
-            self.driver.prepare()?;
+            self.driver.prepare_input()?;
         }
         let c = self.check_cursor()?;
         let window = self.read("getActiveWindow")?;
@@ -324,6 +324,9 @@ impl<D: Driver> Session<D> {
                 let mut status = self.read("getStatus")?;
                 status["policy"] = self.policy.describe();
                 status["lastCapture"] = self.capture.clone();
+                if let Some(input) = self.driver.input_status() {
+                    status["input"] = input;
+                }
                 status
             }
             "computer_screenshot" => return self.screenshot(a, json!({}), None),

@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value as V, json};
 use std::env;
 
@@ -9,6 +9,8 @@ pub struct Policy {
     pub failsafe: bool,
     pub agent_cursor: bool,
     pub activity_widget: bool,
+    /// Send input through a driver the user installed instead of the normal API.
+    pub driver_input: bool,
     pub allowed: Vec<String>,
     pub blocked: Vec<String>,
 }
@@ -21,6 +23,7 @@ impl Default for Policy {
             failsafe: false,
             agent_cursor: true,
             activity_widget: true,
+            driver_input: false,
             allowed: vec![],
             blocked: [
                 "1password",
@@ -35,8 +38,17 @@ impl Default for Policy {
         }
     }
 }
+/// A typo must not quietly leave the user with the other kind of input.
+fn driver_input(value: &str) -> Result<bool> {
+    Ok(match value.trim().to_ascii_lowercase().as_str() {
+        "" | "system" => false,
+        "driver" => true,
+        _ => bail!("COMPUTER_USE_INPUT must be \"system\" or \"driver\", not {value:?}"),
+    })
+}
+
 impl Policy {
-    pub fn load() -> Self {
+    pub fn load() -> Result<Self> {
         let mut p = Self::default();
         let flag = |name| {
             env::var(name).is_ok_and(|s| {
@@ -79,7 +91,8 @@ impl Policy {
             .clamp(320, 3840);
         p.allowed = csv("COMPUTER_USE_ALLOWED_APPS").unwrap_or_default();
         p.blocked = csv("COMPUTER_USE_BLOCKED_APPS").unwrap_or(p.blocked);
-        p
+        p.driver_input = driver_input(&env::var("COMPUTER_USE_INPUT").unwrap_or_default())?;
+        Ok(p)
     }
     pub fn describe(&self) -> V {
         json!({"dryRun":self.dry,"failsafeCorner":self.failsafe,"maxBatchSteps":self.max_steps,
@@ -121,5 +134,21 @@ impl Policy {
             "App not in COMPUTER_USE_ALLOWED_APPS"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn driver_input_is_off_unless_named_exactly() {
+        assert!(!Policy::default().driver_input);
+        for (value, expected) in [("", false), ("system", false), (" Driver ", true)] {
+            assert_eq!(driver_input(value).unwrap(), expected);
+        }
+        for value in ["true", "1", "drivers"] {
+            assert!(driver_input(value).is_err());
+        }
     }
 }

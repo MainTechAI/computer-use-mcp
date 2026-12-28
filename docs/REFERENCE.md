@@ -5,6 +5,7 @@ Everything the [README](../README.md) leaves out.
 - [Tools](#tools)
 - [Environment variables](#environment-variables)
 - [Platform support](#platform-support)
+- [Driver-level input](#driver-level-input)
 - [Background control](#background-control)
 - [Activity widget](#activity-widget)
 - [Waiting, coordinates and diffs](#waiting-coordinates-and-diffs)
@@ -39,6 +40,7 @@ Everything the [README](../README.md) leaves out.
 | `COMPUTER_USE_MAX_BATCH_STEPS` | `20` | Maximum actions permitted in a single `computer_batch` call (1–50) |
 | `COMPUTER_USE_AGENT_CURSOR` | `true` | Windows only. Set `false` to hide the agent's own cursor during background control |
 | `COMPUTER_USE_ACTIVITY_WIDGET` | `true` | Windows only. Set `false` to hide the [activity widget](#activity-widget) |
+| `COMPUTER_USE_INPUT` | `system` | Set `driver` to send mouse and keyboard input through a driver you installed. See [Driver-level input](#driver-level-input) |
 | `COMPUTER_USE_DRY_RUN` | `false` | Set `true` to validate and log input actions without injecting OS events |
 
 ## Platform support
@@ -51,6 +53,57 @@ Everything the [README](../README.md) leaves out.
 | Linux Wayland | Screenshots use `grim` and the clipboard uses `wl-clipboard`. Input needs `xdotool`. Accessibility is unsupported. | `grim`, `wl-clipboard` |
 
 Requests run one at a time. A native call that times out fails the request. Inspect the result before repeating any action that might have taken effect. The server caps requests at 8 MiB and Windows output images at 32 million pixels. Window capture on Windows uses `PrintWindow`, so covered windows show their own contents. Linux captures the visible screen rectangle.
+
+## Driver-level input
+
+Some software ignores the input that programs normally send, such as certain remote desktop and virtual machine clients, emulators and kiosk apps. For those, the server can use a virtual keyboard and mouse that the system treats as a device. Leave this off unless you need it. It is slower, and it needs a driver that you install yourself.
+
+| OS | Driver | Notes |
+| --- | --- | --- |
+| Windows 10/11 x64 | [FakerInput](https://github.com/Ryochan7/FakerInput) 0.1.x | MIT licensed, signed, runs in user mode. Its author archived the project in December 2025, so don't expect fixes. |
+| Linux X11 | uinput, part of the kernel | Needs access to `/dev/uinput`. Wayland, Xvfb and VNC displays are not supported. |
+| macOS | None | The available driver only takes commands from root. |
+
+**Turn it on.** Install the driver, add `COMPUTER_USE_INPUT` to the server's environment in your client's MCP config, and restart the client. Agents cannot change this setting.
+
+```json
+"env": { "COMPUTER_USE_INPUT": "driver" }
+```
+
+`computer_status` then has an `input` entry with the driver's name, whether it is ready and the reason if not. To check without an agent, set the variable in a terminal and run `desktop-control --check`. If the driver is missing or fails, mouse and keyboard actions return an error. The server never switches back to normal input on its own.
+
+**Install on Windows.** Create a restore point first. Then download the MSI from the [FakerInput releases](https://github.com/Ryochan7/FakerInput/releases) and check that it is signed by Ryodigi Solutions LLC:
+
+```powershell
+Get-AuthenticodeSignature .\FakerInput_Setup_0.1.1_x64.msi | Format-List Status, SignerCertificate
+```
+
+Run it as administrator. Windows then asks whether to install software from Ryodigi Solutions LLC. Untick **Always trust software from** this publisher before you choose **Install**. It should not need a restart. To remove it, close your MCP clients and uninstall FakerInput under **Settings → Apps**. Don't delete its devices in Device Manager. One user who did [lost all keyboard and mouse input](https://github.com/Ryochan7/FakerInput/issues/1).
+
+**Set up Linux.** Load the module and let the logged-in user open it:
+
+```bash
+sudo modprobe uinput
+echo uinput | sudo tee /etc/modules-load.d/desktop-control.conf
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/60-desktop-control.rules
+sudo udevadm control --reload
+sudo udevadm trigger /dev/uinput
+```
+
+Log in on the computer itself, not over SSH: the rule only covers the person at the screen. If you choose your layout with `setxkbmap`, run it again after the server starts, because a newly connected keyboard gets the system's default layout.
+
+To undo it, delete those two files and restart. While either driver is set up, any program you run can use it to type and click, not only this server.
+
+**What is different**
+
+- Typing works like a real keyboard, so only characters on the active layout are possible. Otherwise nothing is typed and the error suggests the clipboard. Caps Lock must be off. Shortcuts such as Ctrl+C also work on layouts without Latin letters.
+- F13 to F24 and media keys are not available. Scrolling moves in whole notches.
+- The server moves the pointer in small steps and checks where it is. If it does not arrive, for example because a game or virtual machine has captured it, nothing is clicked. It can end one or two pixels off, mostly at high pointer speeds.
+- On Windows a second `desktop-control` process runs meanwhile. It releases held keys and buttons if the server is killed. If both are killed at once, a held key can stay down until you press it.
+
+The blocklist, allowlist, emergency corner, dry run and window checks work the same. On Windows the server also refuses to type, click or scroll in permission prompts, on the lock screen and in programs that run with higher privileges than it does, because a driver would otherwise reach them. It can still move the pointer over them. These refusals show up as failed steps in the [activity widget](#activity-widget).
+
+This is for compatibility only. The virtual devices use their own names and IDs and do not hide that input is automated. Anti-cheat software may flag or block such drivers, and using them can break a game's rules.
 
 ## Background control
 

@@ -7,6 +7,14 @@ pub trait Driver {
     fn prepare(&mut self) -> Result<()> {
         Ok(())
     }
+    /// Get ready for mouse or keyboard input.
+    fn prepare_input(&mut self) -> Result<()> {
+        self.prepare()
+    }
+    /// How input is sent, if the user chose something else than the normal way.
+    fn input_status(&mut self) -> Option<V> {
+        None
+    }
     /// Show where the agent is about to act. Decoration only, so it cannot fail.
     fn point_at(&mut self, _params: &V) {}
     /// Mark the real pointer while the agent moves it. Also only decoration.

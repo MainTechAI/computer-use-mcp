@@ -30,6 +30,17 @@ fn prints_a_registration_for_this_binary() {
 }
 
 #[test]
+fn refuses_to_start_with_a_misspelled_input_mode() {
+    let out = Command::new(BIN)
+        .env("COMPUTER_USE_INPUT", "drivers")
+        .output();
+    let out = out.unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("COMPUTER_USE_INPUT must be"), "{error}");
+}
+
+#[test]
 #[ignore = "reads the real desktop, run with --ignored on a desktop you can inspect"]
 fn desktop_reads_and_zoom() {
     let mut client = Client::start(true);

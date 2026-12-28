@@ -164,7 +164,7 @@ fn text<'a>(p: &'a V, k: &str) -> Result<&'a str> {
     p[k].as_str().with_context(|| format!("Missing {k}"))
 }
 
-fn wayland() -> bool {
+pub fn wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
 }
 fn require_x11() -> Result<()> {
