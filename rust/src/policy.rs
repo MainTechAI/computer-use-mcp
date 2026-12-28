@@ -11,6 +11,8 @@ pub struct Policy {
     pub activity_widget: bool,
     /// Send input through a driver the user installed instead of the normal API.
     pub driver_input: bool,
+    /// The tools to offer, or empty for all of them.
+    pub tools: Vec<String>,
     pub allowed: Vec<String>,
     pub blocked: Vec<String>,
 }
@@ -24,6 +26,7 @@ impl Default for Policy {
             agent_cursor: true,
             activity_widget: true,
             driver_input: false,
+            tools: vec![],
             allowed: vec![],
             blocked: [
                 "1password",
@@ -93,10 +96,16 @@ impl Policy {
         p.width = num("COMPUTER_USE_MAX_WIDTH")
             .unwrap_or(1280)
             .clamp(320, 3840);
+        let tools: Vec<String> = csv("COMPUTER_USE_TOOLS").unwrap_or_default();
+        let full = |t: &String| format!("computer_{}", t.trim_start_matches("computer_"));
+        p.tools = tools.iter().map(full).collect();
         p.allowed = csv("COMPUTER_USE_ALLOWED_APPS").unwrap_or_default();
         p.blocked = csv("COMPUTER_USE_BLOCKED_APPS").unwrap_or(p.blocked);
         p.driver_input = driver_input(env::var("COMPUTER_USE_INPUT"))?;
         Ok(p)
+    }
+    pub fn offers(&self, tool: &str) -> bool {
+        self.tools.is_empty() || self.tools.iter().any(|t| t == tool)
     }
     pub fn describe(&self) -> V {
         json!({"dryRun":self.dry,"failsafeCorner":self.failsafe,"maxBatchSteps":self.max_steps,

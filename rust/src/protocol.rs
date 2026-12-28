@@ -1,23 +1,38 @@
 use crate::{
     driver::Driver,
     policy::Policy,
-    server::{Session, message},
+    server::{Session, background::REFS, message},
     validate::Arguments,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
 use std::io::{self, BufRead, Read, Write};
 
-/// Sent to every client on connection, so agents need no extra setup.
-const INSTRUCTIONS: &str = "\
-See and operate native desktop apps on this computer. Prefer dedicated browser or mobile tools when the client has them.
-To act in one window while the user keeps working: computer_windows list, computer_background inspect, then act by ref and read changes.
-Otherwise take a computer_screenshot and pass its (x, y) coordinates to computer_mouse or computer_batch. This moves the user's own pointer, so ask before switching to it from background control.
-Never enter credentials. Confirm with the user before purchases, sending messages, deleting data or changing security settings. Check the current state before repeating an action that failed.";
+/// Sent to every client on connection, so agents need no extra setup. A line is
+/// left out if a tool it names is not offered.
+const INSTRUCTIONS: [(&[&str], &str); 4] = [
+    (
+        &[],
+        "See and operate native desktop apps on this computer. Prefer dedicated browser or mobile tools when the client has them.",
+    ),
+    (
+        &["computer_windows", "computer_background"],
+        "To act in one window while the user keeps working: computer_windows list, computer_background inspect, then act by ref and read changes.",
+    ),
+    (
+        &["computer_screenshot", "computer_mouse"],
+        "Otherwise take a computer_screenshot and pass its (x, y) coordinates to computer_mouse or computer_batch. This moves the user's own pointer, so ask before switching to it from background control.",
+    ),
+    (
+        &[],
+        "Never enter credentials. Confirm with the user before purchases, sending messages, deleting data or changing security settings. Check the current state before repeating an action that failed.",
+    ),
+];
 
 pub struct Protocol<D> {
     session: Session<D>,
     tools: V,
+    instructions: String,
     validators: Vec<Arguments>,
 }
 fn error(id: &V, code: i32, message: &str) -> V {
@@ -25,8 +40,13 @@ fn error(id: &V, code: i32, message: &str) -> V {
 }
 
 pub(crate) fn recovery(message: &str) -> V {
+    // The names of an app's controls must not decide which error this is.
+    let (message, refs) = match message.split_once(REFS) {
+        Some((message, _)) => (message, true),
+        None => (message, false),
+    };
     let lower = message.to_lowercase();
-    let (code, hint) = if lower.starts_with("invalid ")
+    let (code, mut hint) = if lower.starts_with("invalid ")
         || lower.starts_with("only ")
         || lower.starts_with("missing ")
     {
@@ -82,14 +102,33 @@ pub(crate) fn recovery(message: &str) -> V {
             "Inspect the current state before retrying any action.",
         )
     };
+    if refs {
+        hint = "Repeat the action with a ref from the list.";
+    }
     json!({"code":code,"hint":hint})
 }
 
 impl<D: Driver> Protocol<D> {
     pub fn new(driver: D, policy: Policy) -> Result<Self> {
         let mut tools: V = serde_json::from_str(include_str!("../tools.json"))?;
+        let list = tools.as_array_mut().unwrap();
+        let names: Vec<_> = list.iter().filter_map(|t| t["name"].as_str()).collect();
+        for tool in &policy.tools {
+            ensure!(
+                names.contains(&tool.as_str()),
+                "COMPUTER_USE_TOOLS names an unknown tool, {tool:?}. Choose from {}",
+                names.join(", ")
+            );
+        }
+        list.retain(|t| policy.offers(t["name"].as_str().unwrap()));
         let mut validators = vec![];
-        for tool in tools.as_array_mut().unwrap() {
+        for tool in list {
+            if !policy.offers("computer_screenshot")
+                && let Some(fields) = tool["inputSchema"]["properties"].as_object_mut()
+            {
+                fields.remove("screenshotAfter");
+                fields.remove("afterDelayMs");
+            }
             if tool["name"] == "computer_batch" {
                 tool["inputSchema"]["properties"]["steps"]["maxItems"] = policy.max_steps.into();
                 tool["description"] = tool["description"]
@@ -112,8 +151,13 @@ impl<D: Driver> Protocol<D> {
             }
             validators.push(Arguments::new(schema)?);
         }
+        let lines = INSTRUCTIONS
+            .iter()
+            .filter(|(t, _)| t.iter().all(|t| policy.offers(t)));
+        let lines: Vec<_> = lines.map(|(_, line)| *line).collect();
         Ok(Self {
             tools,
+            instructions: lines.join("\n"),
             validators,
             session: Session::new(driver, policy),
         })
@@ -128,12 +172,22 @@ impl<D: Driver> Protocol<D> {
             .iter()
             .position(|t| t["name"] == name)
             .context("Unknown tool")?;
-        let empty = json!({});
-        let args = params.get("arguments").unwrap_or(&empty);
-        if let Some(problem) = self.validators[i].problem(args) {
+        let mut args = params["arguments"].clone();
+        if args.is_null() {
+            args = json!({});
+        }
+        // The natural guess for an action called setValue.
+        if args["action"] == "setValue"
+            && args["text"].is_null()
+            && let Some(value) = args.as_object_mut().and_then(|a| a.remove("value"))
+        {
+            args["text"] = value;
+        }
+        self.validators[i].tidy(&mut args);
+        if let Some(problem) = self.validators[i].problem(&args) {
             anyhow::bail!("Invalid {name} arguments at {problem}");
         }
-        self.session.call(name, args)
+        self.session.call(name, &args)
     }
 
     pub fn handle(&mut self, req: V) -> Option<V> {
@@ -152,7 +206,7 @@ impl<D: Driver> Protocol<D> {
                     .unwrap_or("2025-11-25");
                 json!({"protocolVersion":version,"capabilities":{"tools":{}},
                     "serverInfo":{"name":"desktop-control","version":env!("CARGO_PKG_VERSION")},
-                    "instructions":INSTRUCTIONS})
+                    "instructions":self.instructions})
             }
             "ping" => json!({}),
             "tools/list" => json!({"tools":self.tools}),

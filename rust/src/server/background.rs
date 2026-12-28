@@ -4,6 +4,8 @@ use std::time::Instant;
 
 const REF_LIFETIME: Duration = Duration::from_secs(60);
 const MAX_REFS: usize = 2500;
+/// Separates an error from the list of refs that follows it.
+pub const REFS: &str = "\nUse a ref from this list:\n";
 
 struct Ref {
     control: V,
@@ -39,9 +41,12 @@ fn line(id: &str, c: &V) -> String {
     if c["value"].is_string() {
         out += &format!(" = {}", text("value"));
     }
-    let actions = c["actions"].as_array().into_iter().flatten();
-    let actions: Vec<&str> = actions.filter_map(V::as_str).collect();
-    out + &format!(" [{}]", actions.join(","))
+    out + &format!(" [{}]", actions(c).collect::<Vec<_>>().join(","))
+}
+
+fn actions(c: &V) -> impl Iterator<Item = &str> {
+    let list = c["actions"].as_array().into_iter().flatten();
+    list.filter_map(V::as_str)
 }
 
 fn matches_filter(c: &V, query: Option<&str>, roles: &[&str]) -> bool {
@@ -73,7 +78,7 @@ impl<D: Driver> Session<D> {
             || !a["maxControls"].is_null()
             || !a["offset"].is_null();
         ensure!(
-            op == "inspect" || !has_inspect_filters,
+            op == "inspect" || !has_inspect_filters || a["ref"].is_null(),
             "Only inspect accepts query, roles, maxControls, or offset"
         );
         let verify = a.get("verify");
@@ -115,30 +120,22 @@ impl<D: Driver> Session<D> {
             return self.inspect(target, &p);
         }
 
-        let id = required(a, "ref")?;
-        let snap = self.snapshots.get(window_id).context(
-            "No active background inspection. Call computer_background with action=\"inspect\" first.",
-        )?;
+        let wanted = non_empty(&a["ref"]).or(non_empty(&a["query"]));
+        let known = wanted
+            .with_context(|| format!("Missing ref. {op} needs the ref of a control."))
+            .and_then(|id| self.known(id, window_id, &target));
+        let (id, control) = match known {
+            Ok(found) => found,
+            Err(e) => self.by_name(e, op, wanted, &target)?,
+        };
+        let actions: Vec<&str> = actions(&control).collect();
         ensure!(
-            same_target(&snap.target, &target),
-            "Target window changed since the last inspection (or ref belongs to a different window). Inspect this window again."
-        );
-        let known = snap.refs.get(id).with_context(|| {
-            format!("Unknown ref '{id}' for this window. Inspect this window again.")
-        })?;
-        ensure!(
-            Instant::now() < known.expires,
-            "Background ref expired (refs are valid for 60 seconds). Inspect this window again."
-        );
-        let control = &known.control;
-        ensure!(
-            control["actions"]
-                .as_array()
-                .is_some_and(|v| v.contains(&a["action"])),
-            "Action '{op}' unsupported by this control"
+            actions.contains(&op),
+            "Action '{op}' unsupported by this control. It supports: {}",
+            actions.join(", ")
         );
         p["key"] = control["key"].clone();
-        let text = activity::control(op, control, &a["text"]);
+        let text = activity::control(op, &control, &a["text"]);
         if op == "setValue" {
             p["text"] = a["text"].clone();
         }
@@ -189,6 +186,68 @@ impl<D: Driver> Session<D> {
         }
         self.report_changes(&target, view, &mut result);
         Ok(result)
+    }
+
+    /// The control that a ref from an earlier inspection stands for.
+    fn known(&self, id: &str, window_id: &str, target: &V) -> Result<(String, V)> {
+        let snap = self.snapshots.get(window_id).context(
+            "No active background inspection. Call computer_background with action=\"inspect\" first.",
+        )?;
+        ensure!(
+            same_target(&snap.target, target),
+            "Target window changed since the last inspection (or ref belongs to a different window). Inspect this window again."
+        );
+        // Some models repeat the whole line of a control instead of its ref.
+        let first = id.split_whitespace().next().unwrap_or(id);
+        let known = snap.refs.get(first).with_context(|| {
+            format!("Unknown ref '{id}' for this window. Inspect this window again.")
+        })?;
+        ensure!(
+            Instant::now() < known.expires,
+            "Background ref expired (refs are valid for 60 seconds). Inspect this window again."
+        );
+        Ok((first.into(), known.control.clone()))
+    }
+
+    /// The only control with this name that can do the action. Otherwise the
+    /// error lists the current refs, which saves the agent a step.
+    fn by_name(
+        &mut self,
+        error: anyhow::Error,
+        op: &str,
+        name: Option<&str>,
+        target: &V,
+    ) -> Result<(String, V)> {
+        for query in name.map(Some).into_iter().chain([None]) {
+            let mut p = json!({"window":target,"action":"inspect","maxControls":40});
+            if let Some(query) = query {
+                p["query"] = query.into();
+            }
+            let list = self.driver.prepare();
+            let Ok(V::String(list)) = list.and_then(|()| self.inspect(target.clone(), &p)) else {
+                break;
+            };
+            let has = |note: &str| list.contains(&format!("\n{note}"));
+            if let Some(name) = query
+                && !has("More: ")
+                && !has("Incomplete scan")
+                && !has("Skipped ")
+            {
+                let window_id = target["id"].as_str().unwrap_or_default();
+                let refs = self.snapshots.get(window_id).into_iter();
+                let mut found = refs.flat_map(|s| &s.refs).filter(|(_, r)| {
+                    let same = r.control["name"].as_str().map(str::to_lowercase);
+                    same == Some(name.to_lowercase()) && actions(&r.control).any(|a| a == op)
+                });
+                if let (Some((id, r)), None) = (found.next(), found.next()) {
+                    return Ok((id.clone(), r.control.clone()));
+                }
+            }
+            if query.is_none() || !has("Available roles: ") {
+                return Err(anyhow::anyhow!("{error}{REFS}{list}"));
+            }
+        }
+        Err(error)
     }
 
     /// IDs of other processes that draw inside this window. Fails for a blocked app.

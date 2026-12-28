@@ -888,6 +888,184 @@ fn content_from_another_process_is_allowed_unless_that_app_is_blocked() {
     }
 }
 
+fn text(result: &V) -> &str {
+    result["content"][0]["text"].as_str().unwrap()
+}
+
+#[test]
+fn accepts_a_name_that_means_one_control() {
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().controls = Some(json!({"controls":[
+        {"key":"k1","role":"Edit","name":"Name","actions":["setValue"]},
+        {"key":"k2","role":"Text","name":"Save","actions":["select"]},
+        {"key":"k3","role":"Button","name":"Save","actions":["invoke"]},
+        {"key":"k4","role":"Button","name":"Save as","actions":["invoke"]},
+        {"key":"k5","role":"Button","name":"Delete","actions":["invoke"]},
+        {"key":"k6","role":"Button","name":"Delete","actions":["invoke"]}
+    ]}));
+    let sent = |f: &Fake| {
+        f.borrow()
+            .sent
+            .iter()
+            .map(|(_, p)| p["key"].clone())
+            .collect()
+    };
+    // No inspection came first. Case does not matter, and "Save as" is another name.
+    let act = |a: V| {
+        json!({"windowId":"5","action":"invoke"})
+            .as_object()
+            .map(|o| {
+                let mut o = o.clone();
+                o.extend(a.as_object().unwrap().clone());
+                V::from(o)
+            })
+            .unwrap()
+    };
+    let done = data(&mut p, "background", act(json!({"query":"save"})));
+    assert_eq!(done["dispatched"], true);
+    data(&mut p, "background", act(json!({"ref":"Save as"})));
+    let line = format!("{} Button \"Save\" [invoke]", done["ref"].as_str().unwrap());
+    data(&mut p, "background", act(json!({"ref":line})));
+    let keys: Vec<V> = sent(&f);
+    assert_eq!(keys, ["k3", "k4", "k3"]);
+
+    let args = json!({"windowId":5,"action":"setValue","ref":"Name","value":"Ann"});
+    data(&mut p, "background", args);
+    assert_eq!(f.borrow_mut().sent.pop().unwrap().1["text"], "Ann");
+
+    // Two of them, part of a name, the wrong kind, or nothing: list the refs.
+    for args in [
+        json!({"ref":"Delete"}),
+        json!({"query":"Sav"}),
+        json!({"query":"Name"}),
+        json!({"ref":"old9"}),
+        json!({}),
+    ] {
+        let refused = call(&mut p, "background", act(args));
+        assert_eq!(refused["isError"], true);
+        let said = text(&refused);
+        assert!(
+            said.contains("Use a ref from this list:\nWindow 5:"),
+            "{said}"
+        );
+        assert!(said.contains("with a ref from the list"), "{said}");
+    }
+    // The rest of a long or unfinished list could hold a second one.
+    f.borrow_mut().controls.as_mut().unwrap()["truncated"] = true.into();
+    denied(&mut p, "background", act(json!({"ref":"Save"})));
+    let keys: Vec<V> = sent(&f);
+    assert_eq!(keys.len(), 3);
+}
+
+#[test]
+fn names_of_controls_do_not_decide_the_kind_of_error() {
+    let (mut p, f) = setup(Policy::default());
+    f.borrow_mut().controls = Some(json!({"controls":[
+        {"key":"k","role":"Button","name":"App policy failsafe occluded","actions":["invoke"]}
+    ]}));
+    let args = json!({"windowId":"5","action":"invoke","ref":"old9"});
+    let result = call(&mut p, "background", args);
+    assert!(text(&result).contains("App policy failsafe"));
+    assert_eq!(result["structuredContent"]["error"]["code"], "stale_ref");
+}
+
+#[test]
+fn reads_arguments_as_small_models_send_them() {
+    let (mut p, f) = setup(Policy::default());
+    let last = |f: &Fake| f.borrow().sent.last().unwrap().clone();
+    let args = json!({"action":"click","x":"100","y":20.0,"coordSpace":"screen","button":null,"screenshotAfter":"False","modifiers":"ctrl"});
+    data(&mut p, "mouse", args);
+    let (_, sent) = last(&f);
+    assert_eq!((&sent["x"], &sent["y"]), (&json!(100), &json!(20)));
+    let steps = r#"[{"action":"wait","ms":"10"},{"action":"focus_window","windowId":5}]"#;
+    data(
+        &mut p,
+        "batch",
+        json!({"steps":steps,"screenshotAfter":false}),
+    );
+    assert_eq!(last(&f).0, "focusWindow");
+    assert_eq!(
+        data(&mut p, "windows", json!({"action":"list","windowId":5}))["count"],
+        1
+    );
+    let shot = call(
+        &mut p,
+        "screenshot",
+        json!({"display":"1","maxWidth":"640"}),
+    );
+    assert_ne!(shot["isError"], true, "{shot}");
+    assert_eq!(
+        (&last(&f).1["display"], &last(&f).1["maxWidth"]),
+        (&json!(1), &json!(640))
+    );
+
+    for (tool, args, expected) in [
+        ("wait", json!({"ms":"1e2"}), "must be of type integer"),
+        ("wait", json!({"ms":60.5}), "must be of type integer"),
+        ("wait", json!({"ms":null}), "missing ms"),
+        (
+            "mouse",
+            json!({"action":"move","x":"NaN","y":1}),
+            "must be of type number",
+        ),
+        (
+            "screenshot",
+            json!({"display":"main"}),
+            "must be of type integer or \"all\"",
+        ),
+        (
+            "background",
+            json!({"windowId":"1","action":"toggle","ref":"a1","toggleState":"On"}),
+            "toggleState belongs inside verify, allowed here: action",
+        ),
+    ] {
+        let result = call(&mut p, tool, args);
+        assert!(text(&result).contains(expected), "{result}");
+    }
+}
+
+#[test]
+fn offers_only_the_chosen_tools() {
+    let policy = Policy {
+        tools: ["computer_windows", "computer_wait"]
+            .map(String::from)
+            .to_vec(),
+        ..Policy::default()
+    };
+    let (mut p, _) = setup(policy);
+    let mut ask = |method: &str| {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":{}});
+        p.handle(request).unwrap()["result"].take()
+    };
+    let hello = ask("initialize");
+    assert!(
+        !hello["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("computer_")
+    );
+    let tools = ask("tools/list")["tools"].take();
+    let tools = tools.as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    assert!(
+        tools
+            .iter()
+            .all(|t| !t.to_string().contains("screenshotAfter"))
+    );
+    denied(&mut p, "clipboard", json!({"action":"get"}));
+    // A model that cannot see gets no picture either.
+    assert_eq!(data(&mut p, "wait", json!({"ms":50}))["waitedMs"], 50);
+
+    let policy = Policy {
+        tools: vec!["computer_window".into()],
+        ..Policy::default()
+    };
+    let error = Protocol::new(setup(Policy::default()).1, policy)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("computer_windows"), "{error}");
+}
+
 #[test]
 fn errors_state_the_limit_and_recovery_without_echoing_input() {
     let (mut p, _) = setup(Policy::default());
