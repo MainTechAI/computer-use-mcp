@@ -145,6 +145,7 @@ impl<D: Driver> Protocol<D> {
         let params = &req["params"];
         let result = match req["method"].as_str()? {
             "initialize" => {
+                self.session.connected(&params["clientInfo"]);
                 let version = params["protocolVersion"]
                     .as_str()
                     .filter(|v| matches!(*v, "2024-11-05" | "2025-03-26" | "2025-06-18"))

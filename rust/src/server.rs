@@ -1,3 +1,4 @@
+mod activity;
 mod background;
 mod changes;
 mod input;
@@ -17,6 +18,7 @@ pub struct Session<D> {
     ref_prefix: String,
     ref_count: u64,
     trees: std::collections::VecDeque<(V, Vec<String>)>,
+    agent: String,
 }
 
 fn same_window(a: &V, b: &V) -> bool {
@@ -89,6 +91,7 @@ impl<D: Driver> Session<D> {
             ref_prefix: String::new(),
             ref_count: 0,
             trees: Default::default(),
+            agent: activity::agent_name(&V::Null),
         }
     }
 
@@ -132,7 +135,8 @@ impl<D: Driver> Session<D> {
         self.policy.cursor(&c)?;
         Ok(c)
     }
-    fn check_input(&mut self) -> Result<V> {
+    /// The pointer position and the window that has the focus.
+    fn check_input(&mut self) -> Result<(V, V)> {
         // Check the foreground *after* potentially slow worker initialization.
         if !self.policy.dry {
             self.driver.prepare_input()?;
@@ -140,7 +144,7 @@ impl<D: Driver> Session<D> {
         let c = self.check_cursor()?;
         let window = self.read("getActiveWindow")?;
         self.policy.target(&window)?;
-        Ok(c)
+        Ok((c, window))
     }
 
     fn screenshot(&mut self, a: &V, extra: V, expected: Option<&V>) -> Result<V> {
@@ -189,6 +193,12 @@ impl<D: Driver> Session<D> {
         if p["display"] == "all" && p["region"].is_null() {
             p["region"] = self.read("getStatus")?["virtualBounds"].take();
         }
+        let text = match (&target_window, a["region"].is_object()) {
+            (_, true) => "Zoom in",
+            (Some(_), _) => "Look at the window",
+            _ => "Look at the screen",
+        };
+        self.say(target_window.as_ref().unwrap_or(&V::Null), text);
         let mut shot = self.driver.call("screenshot", &p)?;
         let c = &shot["mapping"];
         let cursor_over_target = shot["cursorOverTarget"].as_bool().unwrap_or(true);
@@ -231,6 +241,7 @@ impl<D: Driver> Session<D> {
         }
         match op {
             "list" => {
+                self.say(&V::Null, "List open windows");
                 let mut list = self.read("listWindows")?;
                 let (id, title, process) = window_filters(a);
                 let filtered = id.is_some() || title.is_some() || process.is_some();
@@ -246,7 +257,10 @@ impl<D: Driver> Session<D> {
                     .into();
                 Ok(list)
             }
-            "active" => Ok(json!({"activeWindow":self.read("getActiveWindow")?})),
+            "active" => {
+                self.say(&V::Null, "Check the active window");
+                Ok(json!({"activeWindow":self.read("getActiveWindow")?}))
+            }
             "launch" => {
                 let target = required(a, "target")?;
                 self.policy.check_names(target, "")?;
@@ -254,6 +268,7 @@ impl<D: Driver> Session<D> {
                 if self.policy.dry {
                     return Ok(json!({"dryRun":true,"action":op,"target":target}));
                 }
+                self.say(&V::Null, &activity::launch(target));
                 self.driver.call("launchApp", a)
             }
             _ => {
@@ -272,6 +287,7 @@ impl<D: Driver> Session<D> {
                     };
                     let mut p = a.clone();
                     p["id"] = w["id"].clone();
+                    self.say(&w, activity::window(op));
                     let value = self.driver.call(method, &p)?;
                     if method == "focusWindow" {
                         result["activeWindow"] = value;
@@ -283,19 +299,28 @@ impl<D: Driver> Session<D> {
     }
     fn clipboard(&mut self, a: &V) -> Result<V> {
         if action(a) == "get" {
+            self.say(&V::Null, &activity::clipboard(a));
             return self.read("getClipboard");
         }
         let text = a["text"].as_str().context("Supply clipboard text")?;
         if !self.policy.dry {
+            self.say(&V::Null, &activity::clipboard(a));
             self.driver.call("setClipboard", a)?;
         }
         Ok(json!({"ok":true,"dryRun":self.policy.dry,"length":text.encode_utf16().count()}))
     }
 
     pub fn call(&mut self, name: &str, a: &V) -> Result<V> {
+        let result = self.run(name, a);
+        self.driver.finish_step(result.is_ok());
+        result
+    }
+
+    fn run(&mut self, name: &str, a: &V) -> Result<V> {
         let mut wait_target = None;
         let mut result = match name {
             "computer_status" => {
+                self.say(&V::Null, "Check the displays");
                 let mut status = self.read("getStatus")?;
                 status["policy"] = self.policy.describe();
                 status["lastCapture"] = self.capture.clone();

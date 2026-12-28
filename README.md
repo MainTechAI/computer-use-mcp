@@ -16,9 +16,21 @@ https://github.com/user-attachments/assets/0fc5ae5c-c1c7-4427-9e6c-f62b4981e9c3
   <sub>A scripted demo, sped up. Every click and brush stroke is real input sent through this server, and the painting took about 16 minutes.</sub>
 </p>
 
-It can also work in the background. The agent uses one window while you keep your mouse and keyboard in another. On Windows it even gets its own cursor, so you can see what it's up to.
+It can also work in the background. The agent uses one window while you keep your mouse and keyboard in another. On Windows it even gets its own cursor.
 
 It works with Claude, Codex, Gemini, T3 Code and anything else that can run a local MCP server.
+
+## See what it's doing
+
+On Windows a small card in the corner of your screen lists the agent's last few steps and the app each one happened in. Clicks go right through it, and it goes away ten seconds after the last step. If several agents are at work, each gets its own card.
+
+https://github.com/user-attachments/assets/c5d4b6b1-29fe-491a-a544-b943d8e47949
+
+<p align="center">
+  <sub>Claude Code tests an app, finds a bug, fixes it and checks again, recorded in real time. The app and its bug were made for this demo. The panel on the left shows the agent's actual messages.</sub>
+</p>
+
+The card leaves out what the agent types, fills in or copies. It does show the names of buttons and fields and any text the agent waits for, so keep that in mind when you share your screen. Don't want it? Set `COMPUTER_USE_ACTIVITY_WIDGET=false` in the server's environment. The [reference](docs/REFERENCE.md#activity-widget) has the details.
 
 ## Install
 

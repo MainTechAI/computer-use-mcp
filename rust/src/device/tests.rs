@@ -19,6 +19,8 @@ struct World {
     /// Fail when this many more events have been sent.
     fails_after: Option<usize>,
     sent: Vec<Event>,
+    /// What the activity widget was told, with `None` until a step ends.
+    steps: Vec<(String, Option<bool>)>,
     opened: usize,
 }
 
@@ -35,6 +37,7 @@ thread_local! {
         refused: None,
         fails_after: None,
         sent: vec![],
+        steps: vec![],
         opened: 0,
     });
 }
@@ -149,6 +152,16 @@ impl Device for Mock {
 /// The normal desktop. It must never be asked for input in this mode.
 struct Screen;
 impl Driver for Screen {
+    fn show_step(&mut self, _agent: &str, _app: &str, text: &str) {
+        world(|w| w.steps.push((text.into(), None)));
+    }
+    fn finish_step(&mut self, ok: bool) {
+        world(|w| {
+            if let Some((_, end @ None)) = w.steps.last_mut() {
+                *end = Some(ok);
+            }
+        });
+    }
     fn call(&mut self, method: &str, _: &V) -> Result<V> {
         let (x, y) = world(|w| w.cursor());
         Ok(match method {
@@ -223,6 +236,20 @@ fn a_missing_driver_is_reported_and_never_replaced_by_normal_input() {
         json!({"mode":"driver","driver":"Mock","ready":true})
     );
     assert_eq!(world(|w| (w.opened, w.presses())), (1, LEFT_CLICK.to_vec()));
+}
+
+#[test]
+fn the_activity_widget_still_shows_each_step() {
+    let mut p = start(Policy::default());
+    ok(&mut p, "mouse", json!({"action":"click"}));
+    world(|w| w.fails_after = Some(0));
+    fails(&mut p, "keyboard", json!({"action":"press","key":"enter"}));
+    let steps = world(|w| w.steps.clone());
+    let steps: Vec<_> = steps
+        .iter()
+        .map(|(text, ok)| (text.as_str(), *ok))
+        .collect();
+    assert_eq!(steps, [("Click", Some(true)), ("Press Enter", Some(false))]);
 }
 
 #[test]

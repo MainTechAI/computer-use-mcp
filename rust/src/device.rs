@@ -140,6 +140,12 @@ impl<D: Driver, U: Device> Driver for DeviceInput<D, U> {
     fn mark_pointer(&mut self) {
         self.desktop.mark_pointer();
     }
+    fn show_step(&mut self, agent: &str, app: &str, text: &str) {
+        self.desktop.show_step(agent, app, text);
+    }
+    fn finish_step(&mut self, ok: bool) {
+        self.desktop.finish_step(ok);
+    }
     fn call(&mut self, method: &str, params: &V) -> Result<V> {
         match method {
             "mouseMove" | "mouseClick" | "mouseDown" | "mouseUp" | "mouseDrag" | "mouseScroll"

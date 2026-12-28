@@ -1,9 +1,17 @@
 use super::*;
 use std::sync::LazyLock;
 
+static KEYS: LazyLock<V> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../keys.json")).unwrap());
+
+/// Whether a normalized key is a known one like Enter or F5 instead of text.
+pub(super) fn is_named(key: &str) -> bool {
+    let function = key.strip_prefix('F').and_then(|n| n.parse::<u8>().ok());
+    function.is_some_and(|n| (1..=24).contains(&n))
+        || (key.chars().count() > 1 && KEYS.as_object().unwrap().values().any(|v| v == key))
+}
+
 fn normalize(s: &str) -> String {
-    static KEYS: LazyLock<V> =
-        LazyLock::new(|| serde_json::from_str(include_str!("../../keys.json")).unwrap());
     let lower = s.to_lowercase();
     if let Some(v) = KEYS[&lower].as_str() {
         return v.into();
@@ -97,8 +105,9 @@ impl<D: Driver> Session<D> {
                 _ => bail!("Unknown keyboard action"),
             }
         };
-        self.check_input()?;
+        let (_, window) = self.check_input()?;
         if !self.policy.dry {
+            self.say(&window, &activity::keyboard(op, &p));
             self.driver.call(method, &p)?;
         }
         Ok(detail)
@@ -169,9 +178,10 @@ impl<D: Driver> Session<D> {
             }
             _ => bail!("Unsupported mouse action"),
         };
-        let cursor = self.check_input()?;
+        let (cursor, _) = self.check_input()?;
         // Never translate a window image into input for a covering window.
         // Leave an unpositioned button release available even after focus changes.
+        let mut checked = None;
         if a["coordSpace"] != "screen"
             && (op != "up" || dest.is_some())
             && let Some(old) = self.capture_window.clone()
@@ -193,10 +203,14 @@ impl<D: Driver> Session<D> {
                     "Captured window is occluded or unavailable at this point. Use computer_background or take a new screenshot."
                 );
             }
+            checked = Some(old);
         }
         detail["cursor"] = if self.policy.dry {
             dest.unwrap_or(cursor)
         } else {
+            // Only the check above tells which app is at that point.
+            let window = checked.unwrap_or_default();
+            self.say(&window, &activity::mouse(op, &p));
             if self.policy.agent_cursor {
                 self.driver.mark_pointer();
             }
@@ -208,6 +222,9 @@ impl<D: Driver> Session<D> {
     fn step(&mut self, a: &V) -> Result<V> {
         match action(a) {
             "wait" => {
+                if !self.policy.dry {
+                    self.say(&V::Null, &activity::wait(a));
+                }
                 delay(a["ms"].as_u64().unwrap_or_default());
                 Ok(a.clone())
             }
@@ -224,7 +241,10 @@ impl<D: Driver> Session<D> {
         );
         let mut completed = vec![];
         for (i, step) in steps.iter().enumerate() {
-            let mut result = self.step(step).map_err(|e| {
+            let result = self.step(step);
+            // A later step that is refused must not mark this one as failed.
+            self.driver.finish_step(result.is_ok());
+            let mut result = result.map_err(|e| {
                 anyhow::anyhow!(
                     "{}",
                     json!({"error":e.to_string(),"completedBeforeError":completed})

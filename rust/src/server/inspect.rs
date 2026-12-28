@@ -137,6 +137,7 @@ impl<D: Driver> Session<D> {
         p["windowId"] = target["id"].clone();
         p.as_object_mut().unwrap().remove("diff");
         self.hosted(&target)?;
+        self.say(&target, "Read the window");
         let tree = self.driver.call("getUiTree", &p)?;
         check_observation(&tree, &target)?;
         let compatible = self
@@ -276,8 +277,19 @@ impl<D: Driver> Session<D> {
     pub(super) fn wait(&mut self, a: &V, target: Option<&V>) -> Result<V> {
         let ms = a["ms"].as_u64().context("Missing duration")?;
         validate_condition(a)?;
+        let text = activity::wait(a);
         if a["untilText"].is_string() {
-            return self.wait_for_condition(target, a, ms);
+            let result = self.wait_for_condition(target, a, ms, Some(&text))?;
+            if result["matched"] != true {
+                self.driver.finish_step(false);
+            }
+            return Ok(result);
+        }
+        // The outcome depends on the window after the delay, not on this look.
+        match target.map(|w| self.refresh_target(w)) {
+            Some(Ok(current)) => self.say(&current, &text),
+            Some(Err(_)) => {}
+            None => self.say(&V::Null, &text),
         }
         delay(ms);
         let mut result = json!({"waitedMs":ms});
@@ -288,7 +300,14 @@ impl<D: Driver> Session<D> {
         Ok(result)
     }
 
-    pub(super) fn wait_for_condition(&mut self, target: Option<&V>, c: &V, ms: u64) -> Result<V> {
+    /// The step is text for the user if the wait is not part of another one.
+    pub(super) fn wait_for_condition(
+        &mut self,
+        target: Option<&V>,
+        c: &V,
+        ms: u64,
+        step: Option<&str>,
+    ) -> Result<V> {
         let query = required(c, "untilText")?.trim();
         let absent = c["absent"] == true;
         self.driver.prepare()?;
@@ -299,6 +318,13 @@ impl<D: Driver> Session<D> {
             None => self.active_target()?,
         };
         self.hosted(&w)?;
+        if let Some(text) = step {
+            // The window may come from an older capture.
+            if target.is_some() {
+                self.refresh_target(&w)?;
+            }
+            self.say(&w, text);
+        }
         let p = json!({
             "windowId":w["id"], "query":query, "maxElements":100,
             "maxDepth":15, "requireComplete":absent

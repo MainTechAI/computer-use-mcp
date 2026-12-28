@@ -7,6 +7,7 @@ Everything the [README](../README.md) leaves out.
 - [Platform support](#platform-support)
 - [Driver-level input](#driver-level-input)
 - [Background control](#background-control)
+- [Activity widget](#activity-widget)
 - [Waiting, coordinates and diffs](#waiting-coordinates-and-diffs)
 - [Agent instructions and skill](#agent-instructions-and-skill)
 - [Updating](#updating)
@@ -38,6 +39,7 @@ Everything the [README](../README.md) leaves out.
 | `COMPUTER_USE_MAX_WIDTH` | `1280` | Default maximum width of screenshots in pixels |
 | `COMPUTER_USE_MAX_BATCH_STEPS` | `20` | Maximum actions permitted in a single `computer_batch` call (1–50) |
 | `COMPUTER_USE_AGENT_CURSOR` | `true` | Windows only. Set `false` to hide the agent's own cursor during background control |
+| `COMPUTER_USE_ACTIVITY_WIDGET` | `true` | Windows only. Set `false` to hide the [activity widget](#activity-widget) |
 | `COMPUTER_USE_INPUT` | `system` | Set `driver` to send mouse and keyboard input through a driver you installed. See [Driver-level input](#driver-level-input) |
 | `COMPUTER_USE_DRY_RUN` | `false` | Set `true` to validate and log input actions without injecting OS events |
 
@@ -161,6 +163,14 @@ Values are limited to 160 characters. Truncated values never satisfy an exact ch
 | Linux | X11, `wmctrl`, `xdotool`, Python 3 and `python3-pyatspi`. The app must expose AT-SPI controls and a unique title within its process. Wayland sessions are unsupported for this tool. |
 
 The tool checks the target app against your allowlist and blocklist and honors dry-run and the emergency corner. Never enter credentials. Custom canvases, hover, drag and arbitrary keyboard shortcuts are outside this mode. An app can still raise a dialog or activate itself. Chromium and Electron apps come to the front when `setValue` edits a field. `focusChanged` and `cursorChanged` compare observations before and after the action, including your own activity. Neither is reset automatically.
+
+## Activity widget
+
+On Windows a small card in the bottom right corner of the main display shows what the agent is doing. It lists the last four steps with the app they happened in. Repeats of the same step share one line with a count. A yellow dot marks the running step, a green check a finished one and a red cross one that failed or a wait that timed out. A check on a background action means the app accepted it, even if a `verify` condition was not met. The card goes away ten seconds after the last step.
+
+The card only shows things. Clicks go through it, it never takes focus, and the agent's own screenshots leave it out. If several agents work at once, their cards stack, and one agent's card can show up in another agent's screenshot of the whole display.
+
+It shows the names of buttons and fields and the text the agent waits for, but not what the agent types, fills in or copies, only how much. Single character keys are not named either, unless they are part of a shortcut such as Ctrl+S. For a launched file or link it shows just the file name or the site. A request that the safety settings refuse does not appear, and neither do the actions of a dry run. macOS and Linux do not have the widget yet.
 
 ## Waiting, coordinates and diffs
 

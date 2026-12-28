@@ -1,6 +1,8 @@
 //! Synchronous Win32 reads. Keep mutations and UI Automation on the shared STA worker.
+pub mod activity;
 mod capture;
 pub mod cursor;
+mod overlay;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
 use std::mem::size_of_val;
@@ -13,13 +15,18 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, WindowsAndMessaging::*},
 };
 
-pub fn call(method: &str, p: &V) -> Option<Result<V>> {
+/// Has to come before the first window or coordinate of this process.
+fn use_physical_pixels() -> bool {
     static DPI: OnceLock<bool> = OnceLock::new();
-    let dpi = *DPI.get_or_init(|| unsafe {
+    *DPI.get_or_init(|| unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0
             || SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE) == 0
             || SetProcessDPIAware() != 0
-    });
+    })
+}
+
+pub fn call(method: &str, p: &V) -> Option<Result<V>> {
+    let dpi = use_physical_pixels();
     Some(match method {
         "getStatus" => status(dpi),
         "getCursorPosition" => cursor(),

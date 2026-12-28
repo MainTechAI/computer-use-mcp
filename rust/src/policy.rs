@@ -8,6 +8,7 @@ pub struct Policy {
     pub width: u64,
     pub failsafe: bool,
     pub agent_cursor: bool,
+    pub activity_widget: bool,
     /// Send input through a driver the user installed instead of the normal API.
     pub driver_input: bool,
     pub allowed: Vec<String>,
@@ -21,6 +22,7 @@ impl Default for Policy {
             width: 1280,
             failsafe: false,
             agent_cursor: true,
+            activity_widget: true,
             driver_input: false,
             allowed: vec![],
             blocked: [
@@ -79,6 +81,7 @@ impl Policy {
         };
         p.failsafe = flag("COMPUTER_USE_FAILSAFE_CORNER");
         p.agent_cursor = !off("COMPUTER_USE_AGENT_CURSOR");
+        p.activity_widget = !off("COMPUTER_USE_ACTIVITY_WIDGET");
         p.dry = flag("COMPUTER_USE_DRY_RUN");
         p.max_steps = num("COMPUTER_USE_MAX_BATCH_STEPS")
             .unwrap_or(20)
