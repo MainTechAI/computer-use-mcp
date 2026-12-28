@@ -38,7 +38,7 @@ Use the local **`desktop-control`** MCP server to inspect and control native des
 4. Combine multi-step sequences (e.g. `focus_window` → `click` → `ctrl+a` → `type` → `Enter`) into `computer_batch` for speed.
 5. Verify the outcome using the returned closing screenshot before continuing.
 
-If `computer_status` has an `input` entry, the user chose driver-level input. Typing is then limited to the active keyboard layout, so paste other text with `computer_clipboard`. If `ready` is false, tell the user. Never install or change a driver yourself.
+If `computer_status` has an `input` entry, the user turned on AI input, a virtual keyboard and mouse at driver level. Typing is then limited to the active keyboard layout, so paste other text with `computer_clipboard`. If `ready` is false, tell the user. Never install or change a driver yourself.
 
 ## Safety Rules
 

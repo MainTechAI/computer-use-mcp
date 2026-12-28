@@ -1,4 +1,4 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value as V, json};
 use std::env;
 
@@ -39,7 +39,11 @@ impl Default for Policy {
     }
 }
 /// A typo must not quietly leave the user with the other kind of input.
-fn driver_input(value: &str) -> Result<bool> {
+fn driver_input(value: Result<String, env::VarError>) -> Result<bool> {
+    let value = match value {
+        Err(env::VarError::NotPresent) => String::new(),
+        value => value.context("COMPUTER_USE_INPUT is not valid text")?,
+    };
     Ok(match value.trim().to_ascii_lowercase().as_str() {
         "" | "system" => false,
         "driver" => true,
@@ -91,7 +95,7 @@ impl Policy {
             .clamp(320, 3840);
         p.allowed = csv("COMPUTER_USE_ALLOWED_APPS").unwrap_or_default();
         p.blocked = csv("COMPUTER_USE_BLOCKED_APPS").unwrap_or(p.blocked);
-        p.driver_input = driver_input(&env::var("COMPUTER_USE_INPUT").unwrap_or_default())?;
+        p.driver_input = driver_input(env::var("COMPUTER_USE_INPUT"))?;
         Ok(p)
     }
     pub fn describe(&self) -> V {
@@ -145,10 +149,12 @@ mod tests {
     fn driver_input_is_off_unless_named_exactly() {
         assert!(!Policy::default().driver_input);
         for (value, expected) in [("", false), ("system", false), (" Driver ", true)] {
-            assert_eq!(driver_input(value).unwrap(), expected);
+            assert_eq!(driver_input(Ok(value.into())).unwrap(), expected);
         }
+        assert!(!driver_input(Err(env::VarError::NotPresent)).unwrap());
         for value in ["true", "1", "drivers"] {
-            assert!(driver_input(value).is_err());
+            assert!(driver_input(Ok(value.into())).is_err());
         }
+        assert!(driver_input(Err(env::VarError::NotUnicode("driver".into()))).is_err());
     }
 }

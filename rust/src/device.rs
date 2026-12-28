@@ -46,7 +46,10 @@ pub enum Event {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    /// The window under the pointer.
     Pointer,
+    /// The window at a point the pointer is about to reach.
+    Point(i32, i32),
     Keyboard,
 }
 
@@ -73,6 +76,12 @@ pub trait Device: Sized {
     /// A driver reaches places the normal input API is kept out of, such as a
     /// permission prompt. Refuse those before anything is pressed.
     fn check(&mut self, target: Target) -> Result<()>;
+    /// Whether the user's desktop still receives what the device sends.
+    fn attached(&mut self) -> Result<()> {
+        Ok(())
+    }
+    /// Whether anyone holds Shift, Ctrl, Alt or Meta, the user included.
+    fn modifiers_down(&mut self) -> Result<bool>;
     fn cursor(&mut self) -> Result<(i32, i32)>;
     /// Move straight to a point if the device can. The caller checks the result.
     fn jump(&mut self, _to: (i32, i32)) -> Result<()> {
@@ -103,11 +112,13 @@ impl<D, U: Device> DeviceInput<D, U> {
     }
 
     fn input(&mut self) -> Result<&mut Input<U>> {
-        if self.input.is_none() {
-            let device =
-                U::open().with_context(|| format!("The {} input driver is not ready", U::NAME));
-            // Tool errors show only the outer message, so put the reason there.
-            let device = device.map_err(|e| anyhow::anyhow!("{e:#}. No input was sent"))?;
+        // Tool errors show only the outer message, so put the reason there.
+        let not_ready =
+            |e: anyhow::Error| anyhow::anyhow!("AI input is not ready: {e:#}. No input was sent");
+        if let Some(input) = &mut self.input {
+            input.device.attached().map_err(not_ready)?;
+        } else {
+            let device = U::open().map_err(not_ready)?;
             self.input = Some(Input {
                 device,
                 held: vec![],
@@ -133,6 +144,14 @@ impl<D: Driver, U: Device> Driver for DeviceInput<D, U> {
             state["error"] = error.to_string().into();
         }
         Some(state)
+    }
+    fn release_input(&mut self) {
+        if let Some(input) = &mut self.input {
+            input.release_all();
+            if input.broken {
+                self.input = None;
+            }
+        }
     }
     fn point_at(&mut self, params: &V) {
         self.desktop.point_at(params);
@@ -194,7 +213,7 @@ impl<U: Device> Input<U> {
     fn send(&mut self, event: Event) -> Result<()> {
         let sent = self.device.send(event);
         self.broken |= sent.is_err();
-        sent.with_context(|| format!("The {} input driver failed", U::NAME))
+        sent.context("AI input failed")
             .map_err(|e| anyhow::anyhow!("{e:#}. Check what happened before trying again"))
     }
 
@@ -381,6 +400,15 @@ impl<U: Device> Input<U> {
     /// A keyboard has keys, not characters. Check all the text first, so that
     /// nothing is typed if part of it is impossible.
     fn type_text(&mut self, text: &str, delay: u64) -> Result<()> {
+        // A shortcut from just before may take a moment to be over.
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while self.device.modifiers_down()? {
+            ensure!(
+                Instant::now() < deadline,
+                "Shift, Ctrl, Alt or Meta is held down, so nothing was typed. Keys the agent held are released now. If it still fails, the user is holding one or has Sticky Keys on"
+            );
+            pause(10);
+        }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let chars: Vec<char> = text.chars().collect();
         let mut strokes = self.device.strokes(&chars)?;
@@ -437,6 +465,10 @@ impl<U: Device> Input<U> {
         if at == to {
             return Ok(());
         }
+        // Dropping something is input too, so stay out of protected windows.
+        if self.held.iter().any(|e| matches!(e, Event::Button(..))) {
+            self.device.check(Target::Point(to.0, to.1))?;
+        }
         let jumped = self.device.jump(to);
         self.broken |= jumped.is_err();
         jumped?;
@@ -455,8 +487,7 @@ impl<U: Device> Input<U> {
             }
             ensure!(
                 stuck < 5 * PATIENCE && Instant::now() < deadline,
-                "The {} input driver could not move the pointer to the target. It stopped at ({}, {}) and nothing was pressed there. Another app may be holding the pointer, or the driver is not working",
-                U::NAME,
+                "AI input could not move the pointer to the target. It stopped at ({}, {}) and nothing was pressed there. Another app may be holding the pointer, or the driver is not working",
                 at.0,
                 at.1
             );
@@ -465,6 +496,7 @@ impl<U: Device> Input<U> {
                 s => s as i32,
             };
             let sent = (step(dx), step(dy));
+            self.device.attached()?;
             self.send(Event::Move(sent.0, sent.1))?;
             let before = at;
             at = self.settled(before)?;

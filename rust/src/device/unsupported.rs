@@ -14,6 +14,9 @@ impl Device for Virtual {
     fn check(&mut self, _: Target) -> Result<()> {
         match *self {}
     }
+    fn modifiers_down(&mut self) -> Result<bool> {
+        match *self {}
+    }
     fn cursor(&mut self) -> Result<(i32, i32)> {
         match *self {}
     }

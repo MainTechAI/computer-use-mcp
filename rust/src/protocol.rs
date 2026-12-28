@@ -39,10 +39,10 @@ pub(crate) fn recovery(message: &str) -> V {
         || lower.contains("allowed_apps")
     {
         ("policy_denied", "Stop and check the safety policy.")
-    } else if lower.contains("input driver") {
+    } else if lower.contains("ai input") {
         (
             "input_driver_failed",
-            "Tell the user. Only they can install, fix or turn off the input driver.",
+            "Tell the user. Only they can install, fix or turn off AI input.",
         )
     } else if lower.contains("occluded") {
         (
