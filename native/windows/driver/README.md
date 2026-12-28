@@ -16,7 +16,7 @@ Use a **signed release** of `AI Input.msi` on x64 Windows. The source build is u
 Use x64 Windows, Visual Studio 2022 with Desktop development with C++, Windows SDK 10.0.26100.0, Windows PowerShell and the .NET 8 runtime. From the repository root, choose a writable output directory outside the checkout.
 
 ```powershell
-.\native\windows\driver\build.ps1 -OutDir K:\ai-input-driver-work\build
+.\native\windows\driver\build.ps1 -OutDir "$HOME\ai-input-build"
 ```
 
 The script verifies pinned NuGet downloads of the [x64 WDK](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.26100.6584) and [WiX](https://www.nuget.org/packages/wix/4.0.6) and extracts them in that directory. It runs MSVC analysis, InfVerif (`/w` and `/h`), ApiValidator and Inf2Cat. It builds the files in the `AI Input` subdirectory and an unsigned `AI Input.msi` beside it. Nothing is installed.

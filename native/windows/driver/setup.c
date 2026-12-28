@@ -119,8 +119,10 @@ static int uninstall(HDEVINFO set, SP_DEVINFO_DATA *device)
     if (!DiUninstallDevice(GetDesktopWindow(), set, device, 0, &reboot))
         return error(L"remove the devices", GetLastError());
     if (removePackage(inf)) return 1;
+    // Windows Installer takes any other exit code for a failure and would put
+    // the driver back, although only the restart is missing.
     wprintf(reboot ? L"Restart Windows to finish removing AI Input.\n" : L"AI Input removed.\n");
-    return reboot ? 3010 : 0;
+    return 0;
 }
 
 static int setup(HDEVINFO set, BOOL remove)
