@@ -219,7 +219,13 @@ impl<D: Driver> Session<D> {
         let first = id.split_whitespace().next().unwrap_or(id);
         let known = snap.refs.get(first);
         let known = known
-            .filter(|r| first == id || line(first, &r.control).starts_with(id))
+            .filter(|r| {
+                // At least up to the end of the quoted name.
+                let c = &r.control;
+                let start = line(first, &json!({"role":c["role"],"name":c["name"]}));
+                let start = start.trim_end_matches(" []");
+                first == id || id.starts_with(start) && line(first, c).starts_with(id)
+            })
             .context("Unknown ref for this window. Inspect this window again.")?;
         ensure!(
             Instant::now() < known.expires,

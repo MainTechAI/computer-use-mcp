@@ -969,6 +969,15 @@ fn accepts_a_name_that_means_one_control() {
         data(&mut p, "background", act(args));
         assert_eq!(f.borrow_mut().sent.pop().unwrap().1["key"], key);
     }
+    // Part of a line could be a name too. The quoted name settles it.
+    denied(
+        &mut p,
+        "background",
+        act(json!({"ref":format!("{id} Button")})),
+    );
+    let part = format!("{id} Button \"Save\"");
+    data(&mut p, "background", act(json!({"ref":part})));
+    assert_eq!(f.borrow_mut().sent.pop().unwrap().1["key"], "k3");
     // An old ref is not a name, even if a control is called that.
     denied(&mut p, "background", act(json!({"ref":"abc12"})));
 
