@@ -4,6 +4,7 @@ Everything the [README](../README.md) leaves out.
 
 - [Tools](#tools)
 - [Environment variables](#environment-variables)
+- [Local models](#local-models)
 - [Platform support](#platform-support)
 - [AI input](#ai-input)
 - [Background control](#background-control)
@@ -41,7 +42,29 @@ Everything the [README](../README.md) leaves out.
 | `COMPUTER_USE_AGENT_CURSOR` | `true` | Windows only. Set `false` to hide the agent's own cursor during background control |
 | `COMPUTER_USE_ACTIVITY_WIDGET` | `true` | Windows only. Set `false` to hide the [activity widget](#activity-widget) |
 | `COMPUTER_USE_INPUT` | `system` | Set `driver` to send mouse and keyboard input through a driver you installed. See [AI input](#ai-input) |
+| `COMPUTER_USE_TOOLS` | *(empty = all)* | CSV list of the tools to offer, with or without `computer_` in front (e.g. `windows,background`). See [Local models](#local-models) |
 | `COMPUTER_USE_DRY_RUN` | `false` | Set `true` to validate and log input actions without injecting OS events |
+
+## Local models
+
+The server works with models you run yourself, for example in LM Studio or Ollama. The model has to support tool calls.
+
+**Context length.** All eleven tools take about 4,700 tokens before the conversation starts. LM Studio, and Ollama on graphics cards with less than 24 GB of memory, load models with 4,096 tokens by default, so the request is rejected. There are two ways around that:
+
+- Load the model with at least 16,384 tokens. In LM Studio that's the context length you choose when loading the model. In Ollama it's the slider in the app's settings, or `OLLAMA_CONTEXT_LENGTH=16384` when you run `ollama serve`. Apps with long instructions of their own, such as coding agents, need a lot more.
+- Offer fewer tools. These two take about 1,000 tokens and are enough to list windows and to read, fill in and press controls in the background:
+
+```json
+"env": { "COMPUTER_USE_TOOLS": "windows,background" }
+```
+
+The server's instructions only mention the tools you offer. A misspelled tool name stops the server at startup and shows the valid ones.
+
+**Models without vision.** Leave out `screenshot` and `zoom`. Without `computer_screenshot` the server sends no pictures after an action either.
+
+**Small mistakes.** Small models often send `"100"` for a number, `null` for an option they skip or the name of a control in place of its ref. The server accepts these when only one reading is possible, and otherwise says what to correct. A control name has to match, ignoring case, exactly one control that supports the action, in a complete list.
+
+On Windows, Gemma 4 E2B and E4B filled in and saved a small test form in the background with those two tools and Ollama's default 4,096 tokens. E2B did the same in LM Studio. LFM 2.5 2.6B got there in Ollama too, but pressed Save three times. Expect mistakes from models this small, and try them on something harmless first.
 
 ## Platform support
 

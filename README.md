@@ -65,6 +65,16 @@ gemini mcp add --scope user desktop-control desktop-control
 
 Go to **Settings → Tools → Add MCP Server**. Name it `desktop-control` and enter the full path to the program as the command.
 
+**LM Studio**
+
+Open the **Program** tab on the right, click **Install → Edit mcp.json** and add the entry from `desktop-control --print-config`.
+
+**Ollama**
+
+Ollama runs the model, and the app you use it with runs the tools. Add the server to that app, for example Codex or Claude Code above.
+
+Local models often start with too little memory for all the tools. If yours reports that the prompt is too long, see [local models](docs/REFERENCE.md#local-models).
+
 **Claude Desktop and everything else**
 
 Run `desktop-control --print-config` and paste the result into your app's MCP config. In Claude Desktop that's under **Settings → Developer → Edit Config**. Restart the app when you're done.
@@ -85,7 +95,7 @@ A few programs ignore that kind of input, such as some remote desktop and virtua
 
 ## Staying safe
 
-You're giving an agent real control of your computer, so keep an eye on it. The server runs on your machine, but whatever the agent looks at, screenshots included, goes to the AI service you use.
+You're giving an agent real control of your computer, so keep an eye on it. The server runs on your machine, but whatever the agent looks at, screenshots included, goes to the AI service you use. With a local model it stays on your computer, as long as the app you use it with doesn't send it anywhere.
 
 Password managers are blocked out of the box. You can tighten things further with these settings in the server's environment:
 

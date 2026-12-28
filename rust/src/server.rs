@@ -1,5 +1,5 @@
 mod activity;
-mod background;
+pub mod background;
 mod changes;
 mod input;
 mod inspect;
@@ -359,10 +359,11 @@ impl<D: Driver> Session<D> {
             "computer_batch" => self.batch(a)?,
             _ => bail!("Unknown tool"),
         };
-        if a["screenshotAfter"]
+        let wanted = a["screenshotAfter"]
             .as_bool()
-            .unwrap_or(matches!(name, "computer_batch" | "computer_wait"))
-        {
+            .unwrap_or(matches!(name, "computer_batch" | "computer_wait"));
+        // Without the screenshot tool the model may not be able to see at all.
+        if wanted && self.policy.offers("computer_screenshot") {
             if name != "computer_wait" {
                 delay(a["afterDelayMs"].as_u64().unwrap_or(250));
             }

@@ -1520,7 +1520,7 @@ public static class T3ComputerUseNative
         return new { x = (int)(r[0] + r[2] / 2), y = (int)(r[1] + r[3] / 2) };
     }
 
-    public static object Background(string id, int pid, string title, string action, string key, string text, string query, string[] roles, int offset, int limit, int[] hosted)
+    public static object Background(string id, int pid, string title, string action, string key, string text, string query, string[] roles, int offset, int limit, int[] hosted, bool requireComplete)
     {
         var hwnd = ParseHwnd(id);
         if (!IsWindow(hwnd))
@@ -1615,8 +1615,8 @@ public static class T3ComputerUseNative
                         page[token] = el.Element;
                         controls.Add(item);
                     }
-                    catch (InvalidOperationException) { }
-                    catch (COMException) { }
+                    catch (InvalidOperationException) { truncated |= requireComplete; }
+                    catch (COMException) { truncated |= requireComplete; }
                 }
                 // A narrower or later inspection keeps controls found earlier usable.
                 // Each one is checked again before an action.
@@ -1840,7 +1840,7 @@ function Handle-Request($req) {
         'background' {
             $roles = ConvertTo-StringArray $p.roles
             $hosted = [int[]]@($p.hosted | Where-Object { $null -ne $_ })
-            return [T3ComputerUseNative]::Background([string]$p.window.id, [int]$p.window.pid, [string]$p.window.title, [string]$p.action, [string]$p.key, [string]$p.text, [string]$p.query, $roles, [int]$p.offset, [int]$p.maxControls, $hosted)
+            return [T3ComputerUseNative]::Background([string]$p.window.id, [int]$p.window.pid, [string]$p.window.title, [string]$p.action, [string]$p.key, [string]$p.text, [string]$p.query, $roles, [int]$p.offset, [int]$p.maxControls, $hosted, [bool]$p.requireComplete)
         }
         'getClipboard' {
             return @{ text = [T3ComputerUseNative]::GetClipboardText() }
